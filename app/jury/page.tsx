@@ -30,9 +30,24 @@ type Message = {
   witnessIndex?: number
   note?: boolean
   coverage?: "direct" | "partial"
+  evidenceQuote?: string
+  duplicate?: boolean
 }
-type Insight = { text: string; witness: string; round: number }
+type Insight = { text: string; witness: string; round: number; evidenceQuote?: string }
 type Strategy = "证据追问" | "适用性异议" | "行动追问"
+type RoundEvidenceItem = {
+  witnessIndex: number
+  status: "direct" | "partial" | "none" | "failed"
+  quote?: string
+  takeaway?: string
+  duplicate?: boolean
+}
+type RoundEvidence = {
+  round: number
+  question: string
+  strategy: Strategy
+  items: RoundEvidenceItem[]
+}
 type DebateData = {
   reply?: string
   takeaway?: string
@@ -50,6 +65,8 @@ type WitnessResult = {
 const MODE_NAMES: Record<Mode, string> = { single: "单案对质", compare: "二选一", premortem: "事前验尸" }
 const STRATEGIES: Strategy[] = ["证据追问", "适用性异议", "行动追问"]
 const EMPTY_CASE: CaseFile = { mode: "single", decision: "", reason: "", constraint: "", options: [] }
+const normalizeQuote = (text: string) =>
+  text.replace(/[\s，。！？；：、""''（）()【】\[\]—\-…·,.!?;:]/g, "")
 
 function getHints(mode: Mode) {
   if (mode === "compare") {
@@ -80,6 +97,7 @@ export default function JuryPage() {
   const [messages, setMessages] = useState<Message[]>([])
   const [witnesses, setWitnesses] = useState<Witness[]>([])
   const [insights, setInsights] = useState<Insight[]>([])
+  const [latestRound, setLatestRound] = useState<RoundEvidence | null>(null)
   const [activeWitness, setActiveWitness] = useState(0)
   const [asked, setAsked] = useState(0)
   const [input, setInput] = useState("")
@@ -89,6 +107,7 @@ export default function JuryPage() {
   const [isGenerating, setIsGenerating] = useState(false)
   const [warning, setWarning] = useState("")
   const [error, setError] = useState("")
+  const [retryQuestion, setRetryQuestion] = useState<{ text: string; method: Strategy } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -117,10 +136,12 @@ export default function JuryPage() {
       const cachedWitnesses = JSON.parse(localStorage.getItem("jury_witnesses") || "[]")
       const cachedMessages = JSON.parse(localStorage.getItem("jury_messages") || "[]")
       const cachedInsights = JSON.parse(localStorage.getItem("jury_insights") || "[]")
+      const cachedRound = JSON.parse(localStorage.getItem("jury_latest_round") || "null")
       if (cachedWitnesses.length && cachedMessages.length) {
         setWitnesses(cachedWitnesses)
         setMessages(cachedMessages)
         setInsights(cachedInsights)
+        setLatestRound(cachedRound)
         setAsked(Number(localStorage.getItem("jury_asked") || 0))
         setWarning(localStorage.getItem("jury_warning") || "")
         setLoading(false)
@@ -167,16 +188,18 @@ export default function JuryPage() {
     localStorage.setItem("jury_witnesses", JSON.stringify(witnesses))
     localStorage.setItem("jury_messages", JSON.stringify(messages))
     localStorage.setItem("jury_insights", JSON.stringify(insights))
+    localStorage.setItem("jury_latest_round", JSON.stringify(latestRound))
     localStorage.setItem("jury_asked", String(asked))
     localStorage.setItem("jury_warning", warning)
-  }, [asked, caseFile.decision, insights, loading, messages, warning, witnesses])
+  }, [asked, caseFile.decision, insights, latestRound, loading, messages, warning, witnesses])
 
   const sendQuestion = async (question: string, method: Strategy = strategy) => {
     const text = question.trim()
-    if (!text || !witnesses.length || isTyping || isGenerating) return
+    if (!text || !witnesses.length || asked >= 3 || isTyping || isGenerating) return
     const nextAsked = asked + 1
     setInput("")
     setError("")
+    setRetryQuestion(null)
     setMessages((previous) => [...previous, { role: "user", text: `【${method}】${text}` }])
     setIsTyping(true)
 
@@ -189,7 +212,7 @@ export default function JuryPage() {
             body: JSON.stringify({
               witness: currentWitness,
               userMessage: text,
-              history: messages.slice(-6),
+              history: messages.slice(-12),
               caseFile,
               strategy: method,
               round: Math.min(nextAsked, 3),
@@ -221,10 +244,42 @@ export default function JuryPage() {
       const failed = results.filter((result) => result.error).length
       const additions: Message[] = []
       const newInsights: Insight[] = []
+      const priorQuotes = new Set(
+        messages
+          .map((message) => message.evidenceQuote?.trim())
+          .filter((quote): quote is string => Boolean(quote))
+          .map(normalizeQuote),
+      )
+      const suitableIndexes = new Set(suitable.map((result) => result.witnessIndex))
+      const roundEvidence: RoundEvidence = {
+        round: Math.min(nextAsked, 3),
+        question: text,
+        strategy: method,
+        items: results.map((result) => {
+          if (result.error || !result.data) {
+            return { witnessIndex: result.witnessIndex, status: "failed" }
+          }
+          const data = result.data
+          if (!suitableIndexes.has(result.witnessIndex)) {
+            return { witnessIndex: result.witnessIndex, status: "none", quote: data.evidenceQuote }
+          }
+          const quote = data.evidenceQuote?.trim()
+          return {
+            witnessIndex: result.witnessIndex,
+            status: data.coverage === "direct" ? "direct" : "partial",
+            quote,
+            takeaway: data.takeaway,
+            duplicate: Boolean(quote && priorQuotes.has(normalizeQuote(quote))),
+          }
+        }),
+      }
+      setLatestRound(roundEvidence)
 
       suitable.forEach((result) => {
         const data = result.data as DebateData
         const takeaway = data.takeaway || "这条经历只能作为局部证据，仍需结合你的限制条件判断。"
+        const quote = data.evidenceQuote?.trim()
+        const duplicate = Boolean(quote && priorQuotes.has(normalizeQuote(quote)))
         additions.push(
           {
             role: "witness",
@@ -232,20 +287,26 @@ export default function JuryPage() {
             who: result.witness.name,
             witnessIndex: result.witnessIndex,
             coverage: data.coverage === "direct" ? "direct" : "partial",
+            evidenceQuote: data.evidenceQuote,
+            duplicate,
           },
-          { role: "guide", text: `${result.witness.name}：${takeaway}`, note: true },
         )
-        newInsights.push({ text: takeaway, witness: result.witness.name, round: nextAsked })
+        if (!duplicate) {
+          additions.push({ role: "guide", text: `${result.witness.name}：${takeaway}`, note: true })
+          newInsights.push({ text: takeaway, witness: result.witness.name, round: nextAsked, evidenceQuote: data.evidenceQuote })
+        }
       })
 
       if (suitable.length) {
         const notCovered = Math.max(0, witnesses.length - suitable.length - failed)
         additions.push({
           role: "guide",
-          text: `本轮已同题核对 ${witnesses.length} 位证人，采纳 ${suitable.length} 份相关回应${notCovered > 0 ? `，${notCovered} 位证人的经历未覆盖此问题` : ""}${failed > 0 ? `，${failed} 位回应失败` : ""}。只有入卷证据会参与最终裁决。`,
+          text: newInsights.length
+            ? `本轮已同题核对 ${witnesses.length} 位证人，采纳 ${suitable.length} 份相关回应，其中 ${newInsights.length} 条形成新笔记${notCovered > 0 ? `，${notCovered} 位证人的经历未覆盖此问题` : ""}${failed > 0 ? `，${failed} 位回应失败` : ""}。只有新入卷证据会参与最终裁决。`
+            : "本轮回应复用了已经入卷的原文，没有新增笔记；这回合已经计入进度。下一问请聚焦时间、成本、失败信号或适用边界，避免重复同一结论。",
         })
         setMessages((previous) => [...previous, ...additions])
-        setInsights((previous) => [...previous, ...newInsights])
+        if (newInsights.length) setInsights((previous) => [...previous, ...newInsights])
         setAsked(nextAsked)
         const modelWarning = results.map((result) => result.data?.warning).filter(Boolean)[0]
         if (modelWarning) setWarning(modelWarning)
@@ -254,9 +315,13 @@ export default function JuryPage() {
           ? "本轮证人回应均失败，问题没有计入回合。请稍后原样重试。"
           : `${witnesses.length} 位证人的经历都没有覆盖这个问题，因此没有强行生成回答，本轮也不计入回合。可以换成更贴近证词经历的问题。`
         setMessages((previous) => [...previous, { role: "guide", text: notice }])
-        if (failed) setError("部分或全部证人回应失败，可以原样重试；已成功回应仍会被保留。")
+        if (failed) {
+          setRetryQuestion({ text, method })
+          setError("部分或全部证人回应失败，可以重试本轮；已经成功的回应会被保留。")
+        }
       }
     } catch (reason: unknown) {
+      setRetryQuestion({ text, method })
       setError(reason instanceof Error ? reason.message : "对质失败，请重试")
       setMessages((previous) => [...previous, { role: "guide", text: "这次发问没有入卷，可以原样重试，或先换一个问题。" }])
     } finally {
@@ -312,7 +377,15 @@ export default function JuryPage() {
       </section>
 
       {warning && <div className="notice-bar"><strong>审理提示</strong>{warning}</div>}
-      {error && <div className="error-bar" role="alert">{error}<button onClick={() => setError("")}>知道了</button></div>}
+      {error && (
+        <div className="error-bar" role="alert">
+          <span>{error}</span>
+          <div>
+            {retryQuestion && <button className="retry-button" type="button" onClick={() => void sendQuestion(retryQuestion.text, retryQuestion.method)}>重试本轮</button>}
+            <button type="button" onClick={() => setError("")}>知道了</button>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <section className="summoning-panel">
@@ -330,11 +403,12 @@ export default function JuryPage() {
                   tabIndex={0}
                   key={`${witness.name}-${index}`}
                   className={`witness-card ${index === activeWitness ? "active" : ""}`}
+                  style={{ animationDelay: `${0.12 * index + 0.05}s` }}
                   onClick={() => setActiveWitness(index)}
                   onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveWitness(index) }}
                 >
                   <div className="witness-card-top"><span>{witness.name}</span><b>{String(index + 1).padStart(2, "0")}</b></div>
-                  <div className="witness-role">{witness.role || "经历核对"}{witness.isDemo && <i>演示</i>}</div>
+                  <div className="witness-role">{witness.role || "经历核对"}{witness.isDemo ? <i>演示</i> : <i className="real">真实知乎回答</i>}</div>
                   <strong>{witness.tag}</strong>
                   <p>{witness.quote}</p>
                   {witness.sourceUrl && !witness.isDemo
@@ -356,9 +430,12 @@ export default function JuryPage() {
                 <div key={index} className={`message-row ${message.role} ${message.note ? "note" : ""}`}>
                   {message.role === "guide" && <div className="guide-avatar">{message.note ? "笔" : "刘"}</div>}
                   <div className="message-bubble">
-                    {message.role === "witness" && <span className="message-who">{message.who} · {message.coverage === "direct" ? "直接相关" : "部分相关"}</span>}
+                    {message.role === "witness" && <span className="message-who">{message.who} · {message.coverage === "direct" ? "直接相关" : "部分相关"}{message.duplicate ? " · 重复引用，不计新笔记" : ""}</span>}
                     {message.role === "guide" && <span className="message-who">{message.note ? "刘看山的看山笔记" : "刘看山 · 主持"}</span>}
                     <p>{message.text}</p>
+                    {message.role === "witness" && message.evidenceQuote && (
+                      <blockquote className="evidence-quote">证词原文：「{message.evidenceQuote}」</blockquote>
+                    )}
                     {message.role === "witness" && message.witnessIndex !== undefined && witnesses[message.witnessIndex]?.sourceUrl && !witnesses[message.witnessIndex]?.isDemo && (
                       <a href={witnesses[message.witnessIndex]?.sourceUrl} target="_blank" rel="noreferrer">核对这段知乎原文 ↗</a>
                     )}
@@ -372,19 +449,19 @@ export default function JuryPage() {
             </div>
 
             <div className="question-workbench">
-              <div className="guide-questions"><span>刘看山推荐这样问（将询问全部证人）</span><div>{hints.map((hint, index) => <button type="button" key={hint} disabled={isTyping} onClick={() => { setStrategy(STRATEGIES[index]); void sendQuestion(hint, STRATEGIES[index]) }}>{hint}</button>)}</div></div>
+              <div className="guide-questions"><span>刘看山推荐这样问（将询问全部证人）</span><div>{hints.map((hint, index) => <button type="button" key={hint} disabled={isTyping || asked >= 3} onClick={() => { setStrategy(STRATEGIES[index]); void sendQuestion(hint, STRATEGIES[index]) }}>{hint}</button>)}</div></div>
               <div className="strategy-tabs">{STRATEGIES.map((item) => <button type="button" key={item} className={strategy === item ? "active" : ""} onClick={() => setStrategy(item)}>{item}</button>)}</div>
               <div className="question-input">
                 <input
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
                   onKeyDown={(event) => { if (event.key === "Enter") void sendQuestion(input) }}
-                  placeholder={`以「${strategy}」向全部 ${witnesses.length} 位证人发问……`}
-                  disabled={isTyping || isGenerating}
+                  placeholder={asked >= 3 ? "三回合已完成，请生成行动裁决" : `以「${strategy}」向全部 ${witnesses.length} 位证人发问……`}
+                  disabled={isTyping || isGenerating || asked >= 3}
                 />
-                <button type="button" onClick={() => void sendQuestion(input)} disabled={!input.trim() || isTyping || isGenerating}>发问</button>
+                <button type="button" onClick={() => void sendQuestion(input)} disabled={!input.trim() || isTyping || isGenerating || asked >= 3}>发问</button>
               </div>
-              <button className="ask-for-me" type="button" disabled={isTyping} onClick={() => { const index = asked % 3; setStrategy(STRATEGIES[index]); void sendQuestion(hints[index], STRATEGIES[index]) }}>不知道怎么问？让刘看山替我追问</button>
+              <button className="ask-for-me" type="button" disabled={isTyping || asked >= 3} onClick={() => { const index = asked % 3; setStrategy(STRATEGIES[index]); void sendQuestion(hints[index], STRATEGIES[index]) }}>不知道怎么问？让刘看山替我追问</button>
             </div>
           </section>
 
@@ -393,6 +470,42 @@ export default function JuryPage() {
             <div className="round-progress">
               {[0, 1, 2].map((index) => <div key={index} className={index < asked ? "done" : index === asked ? "current" : ""}><span>{index < asked ? "✓" : index + 1}</span><p>{["核对事实", "挑战边界", "形成行动"][index]}</p></div>)}
             </div>
+            {latestRound && (
+              <section className="round-evidence" aria-live="polite">
+                <div className="round-evidence-head">
+                  <div><span>本轮证据对照</span><strong>第 {latestRound.round} 回合</strong></div>
+                  <small>{latestRound.strategy}</small>
+                </div>
+                <p className="round-evidence-question">{latestRound.question}</p>
+                <div className="round-evidence-list">
+                  {latestRound.items.map((item) => {
+                    const witness = witnesses[item.witnessIndex]
+                    if (!witness) return null
+                    const statusLabel = item.status === "direct"
+                      ? "直接相关"
+                      : item.status === "partial"
+                        ? "部分相关"
+                        : item.status === "failed"
+                          ? "本轮失败"
+                          : "未覆盖"
+                    return (
+                      <article className={`round-evidence-card ${item.status}`} key={`${latestRound.round}-${item.witnessIndex}`}>
+                        <div>
+                          <strong>{witness.name}</strong>
+                          <span>{witness.role || "经历核对"} · {statusLabel}</span>
+                        </div>
+                        <p>{item.quote ? `「${item.quote}」` : item.status === "none" ? "这句证词里没有能回答本问题的经历。" : "本席暂时没有拿到可用回应。"}</p>
+                        <footer>
+                          {item.duplicate && <em>重复引用</em>}
+                          {witness.sourceUrl && !witness.isDemo && <a href={witness.sourceUrl} target="_blank" rel="noreferrer">原文 ↗</a>}
+                        </footer>
+                      </article>
+                    )
+                  })}
+                </div>
+                <p className="round-evidence-note">重复引用会被标出，且不会重复进入看山笔记；三回合仍按你实际提问次数计算。</p>
+              </section>
+            )}
             <div className="notes-heading"><span>看山笔记</span><b>{insights.length} 条入卷</b></div>
             <div className="insight-list">
               {!insights.length && <div className="empty-notes">每一轮回答都会被压缩成一条可用于裁决的证据，不再让对话散掉。</div>}

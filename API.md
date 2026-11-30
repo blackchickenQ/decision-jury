@@ -76,7 +76,7 @@ type Message = {
   note?: boolean          // 是否为「看山笔记」
   coverage?: "direct" | "partial"
 }
-type Insight = { text: string; witness: string; round: number }
+type Insight = { text: string; witness: string; round: number; evidenceQuote?: string }
 type Strategy = "证据追问" | "适用性异议" | "行动追问"
 ```
 
@@ -156,7 +156,7 @@ sequenceDiagram
 }
 ```
 
-**处理规则**：按 `Url`/`Title` 去重 → 最多取 3 条 → 正文去空白并截 5000 字 → `role` 按席位顺序分配。
+**处理规则**：按 `Url`/`Title` 与作者双重去重 → 作者不重复 → 最多取 3 条 → 正文去空白并截 5000 字 → `role` 按席位顺序分配。检索请求取 12 条原始结果，为作者去重留出空间。
 
 **降级矩阵**（任一触发即用 `isDemo: true` 的演示角色补齐到 3 席，并在 `warning` 说明）
 
@@ -193,7 +193,7 @@ sequenceDiagram
 | `reply` | string | 展示给用户的完整回应，含「证词能确认」逐字原文段 |
 | `takeaway` | string | 刘看山记入案卷的一句话，`coverage=none` 时为 `""` |
 | `coverage` | `"direct" \| "partial" \| "none"` | 相关性等级；`none` 不入卷 |
-| `evidenceQuote` | string | 逐字引用的证词原句；前端类型已声明但**未消费**（用于评测举证） |
+| `evidenceQuote` | string | 逐字引用的证词原句；前端用于证据对照、原文展示和重复引用检测 |
 | `warning` | string | 仅降级时出现；正常回答不带 |
 
 **错误**
@@ -280,10 +280,9 @@ curl -X POST http://localhost:3000/api/debate \
 
 **质量收敛（静默替换，不报 warning）**
 
-- `action` 中出现 ≥3 位数样本（如「1000 人」）→ 就地压成 `20`；
-- `conditions` 不足 3 条、`experimentSteps` 含占位符（「步骤名 / 具体怎么做」）或不可逆动作（辞职、休学、全职、加入团队）→ 该字段回退到保底模板；
-- `action` / `successMetric` 缺数量指标 → 该字段回退；
-- **以上都只替换不合格字段，不丢弃整套模型方案。**
+- 模型先输出结构化的 `plan`：期限 1–7 天、样本 2–20 个、通过数、停止数、渠道、对象和目标行为。
+- `action` / `successMetric` / `stopCondition` / `experimentSteps` / `conditions` 全部从同一份 `plan` 渲染，保证人数、期限和阈值一致。
+- `plan` 数值越界、含不可逆动作或字段不完整时，**整套行动协议**回退到本案模式专属模板，不再逐字段拼接。
 
 **`warning` 仅在以下 4 种真实故障出现**：未配置 `ZHIPU_API_KEY`、模型未返回内容、模型返回非 JSON、服务异常。历史上「显示模型返回格式异常」的 bug 已修复：解析器改为按字符串与括号层级提取**首个完整对象**，可忽略模型多输出的 `}`。
 
@@ -315,6 +314,7 @@ curl -X POST http://localhost:3000/api/verdict \
 | `jury_witnesses` | `Witness[]` JSON | `/jury` | `/jury`、`/verdict` |
 | `jury_messages` | `Message[]` JSON | `/jury` | `/jury` |
 | `jury_insights` | `Insight[]` JSON | `/jury` | `/jury`、`/verdict` |
+| `jury_latest_round` | `RoundEvidence` JSON；最新一回合三位证人的相关性、引用与重复状态 | `/jury` | `/jury` |
 | `jury_asked` | 数字字符串，如 `"2"` | `/`、`/jury` | `/jury` |
 | `jury_warning` | 纯字符串 | `/jury` | `/jury` |
 | `jury_verdict` | Verdict JSON | `/jury` | `/verdict` |
@@ -331,7 +331,7 @@ curl -X POST http://localhost:3000/api/verdict \
 | `warning` 语义 | 只表示「降级 / 不可用」，不表示「格式校验失败」 | 正常流程应为 `""` 或字段缺失 |
 | `round` 字段 | 前端传给 `/api/debate`，服务端未读取 | 不依赖它做状态控制 |
 | `decision` 字段 | 前端传给 `/api/verdict`，仅在 `caseFile` 完全缺省时生效 | 请始终传 `caseFile` |
-| `evidenceQuote` | 前端类型已声明，但未消费（原文已写进 `reply`） | 主要用于 `tests/` 评测举证 |
+| `evidenceQuote` | 前端用于证据对照、原文展示和跨回合重复检测 | 重复引用不会再次进入看山笔记 |
 | 共享 types | 无，类型在 4+ 文件重复定义 | 改字段请全局搜索同步 |
 | 无鉴权 / 无限流 | 前端可直调，服务端密钥不下发 | 公网部署时建议加网关层保护 |
 
@@ -350,9 +350,17 @@ python tests/run-eval-antifab.py
 
 期望输出 **8/8 通过**，原始模型结果写入 `tests/raw-results-antifab.json`。覆盖：逐字引用有效性、诱导编造拦截、无关问题判 `none` 且无建议词、大样本压制。
 
-> `tests/` 下有两套**用途不同**的评测，不要混用：
+> `tests/` 下有不同用途的质量检查，不要混用：
 > - `run-eval-antifab.py` + `cases.json` → 本节的防编造断言（D01–D08，8/8），与 P0 修复配套；
 > - `run-eval.py` + `raw-results.json` → 3 号的端到端真实模型质量验证（12 条，人工打分用）。该脚本读取同目录 `search.json`，当前仓库尚未包含该文件，运行前需补齐。
+
+部署或演示前再跑一次产品级冒烟：
+
+```bash
+python tests/smoke-product.py
+```
+
+它会检查三位证人是否来自不同作者、引用是否真的存在于原文，以及裁决动作/指标/停止线是否复用同一组样本数。
 
 ### 三个最常见的坑
 

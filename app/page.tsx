@@ -87,6 +87,7 @@ export default function Home() {
     localStorage.removeItem("jury_insights")
     localStorage.removeItem("jury_messages")
     localStorage.removeItem("jury_witnesses")
+    localStorage.removeItem("jury_latest_round")
     localStorage.removeItem("jury_warning")
     localStorage.setItem("jury_asked", "0")
     router.push("/jury")

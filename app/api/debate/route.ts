@@ -1,3 +1,5 @@
+import { callChatJson } from "../llm"
+
 type Witness = {
   name?: string
   tag?: string
@@ -6,7 +8,7 @@ type Witness = {
   title?: string
   isDemo?: boolean
 }
-type HistoryMessage = { role: string; who?: string; text: string }
+type HistoryMessage = { role: string; who?: string; text: string; evidenceQuote?: string }
 
 type DebateResult = {
   reply: string
@@ -82,27 +84,17 @@ async function judgeRelevance(witness: Witness, userMessage: string): Promise<bo
 
 只输出 JSON，不要 markdown：
 {"covered": true 或 false, "reason": "证词中最贴近问题的一句逐字原文；若无关则写「证词未涉及该主题」"}`
-    const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.ZHIPU_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "glm-4-flash",
-        messages: [
-          { role: "system", content: judgeSystem },
-          { role: "user", content: `【完整证词】${witness.content || witness.quote}\n【用户问题】${userMessage}` },
-        ],
-        temperature: 0,
-        max_tokens: 160,
-        response_format: { type: "json_object" },
-      }),
-      signal: AbortSignal.timeout(15000),
+    const result = await callChatJson({
+      messages: [
+        { role: "system", content: judgeSystem },
+        { role: "user", content: `【完整证词】${witness.content || witness.quote}\n【用户问题】${userMessage}` },
+      ],
+      temperature: 0,
+      maxTokens: 160,
+      timeoutMs: 15000,
     })
-    if (!response.ok) return null
-    const data = await response.json()
-    const parsed = parseJsonObject(String(data.choices?.[0]?.message?.content || ""))
+    if (!result) return null
+    const parsed = parseJsonObject(String(result.data.choices?.[0]?.message?.content || ""))
     if (parsed.covered === false || parsed.covered === "false") return false
     if (parsed.covered === true || parsed.covered === "true") return true
     return null
@@ -118,7 +110,7 @@ export async function POST(req: Request) {
     const userMessage = String(body.userMessage || "").trim()
     const caseFile = body.caseFile || {}
     const strategy = String(body.strategy || "证据追问")
-    const history: HistoryMessage[] = Array.isArray(body.history) ? body.history.slice(-6) : []
+    const history: HistoryMessage[] = Array.isArray(body.history) ? body.history.slice(-12) : []
 
     if (!witness?.quote || !userMessage) {
       return Response.json({ error: "参数缺失", detail: "需要证词和问题才能开始对质" }, { status: 400 })
@@ -144,6 +136,8 @@ export async function POST(req: Request) {
 6. reply 的“证词能确认”部分必须写出 evidenceQuote 的原文，不能留空或只写标题。
 7. coverage 为 none 时，禁止输出任何行动、数量或执行规格。
 8. 回应控制在 240 字以内，语气温和、直接，不端着，不喊口号。
+9. 【身份真实】证人身份只能使用给定的姓名与作者名，禁止虚构职业、年龄、性别、地域、年份等身份背景；可以用第一人称转述证词中确有的经历，但证词没写的身份细节一律不得声称。若证人被标注为演示角色，不得假装是真实知乎用户。
+10. 【避免复读】优先引用此前没有用过的原文，并回答本轮真正新增的疑点。不要换一种说法重复上一轮的结论；若证词确实没有新的相关内容，按 none 处理。
 
 只输出 JSON，不要使用 markdown：
 {
@@ -154,6 +148,9 @@ export async function POST(req: Request) {
   "takeaway": "刘看山可记入案卷的一句话，说明这条回应改变了什么判断，50 字以内；none 时留空字符串"
 }`
 
+    const usedQuotes = history
+      .map((item) => item.evidenceQuote?.trim())
+      .filter((item): item is string => Boolean(item))
     const userPrompt = `【本案决定】${caseFile.decision || "未提供"}
 【用户最依赖的理由】${caseFile.reason || "未提供"}
 【用户底线】${caseFile.constraint || "未提供"}
@@ -162,35 +159,27 @@ export async function POST(req: Request) {
 【证人身份】${witness.name || "证人"}，${witness.tag || "知乎作者"}
 【证词标题】${witness.title || "知乎回答"}
 【完整证词】${witness.content || witness.quote}
+【已引用原文｜优先换新证据，避免复读】${usedQuotes.length ? usedQuotes.map((item) => `「${item}」`).join("\n") : "无"}
 【最近对质】${history.map((item) => `${item.who || item.role}: ${item.text}`).join("\n")}
 【用户本轮问题】${userMessage}
 【行动追问的额外输出要求】如果本轮策略是行动追问，reply 必须包含“在 7 天内，通过哪个渠道，接触多少位什么对象，完成什么动作，记录哪一项行为指标”。不要只列调研、制作、分析等抽象步骤。`
 
     // 相关性审查与正式生成并发发起，避免串行增加等待
     const relevancePromise = judgeRelevance(witness, userMessage)
-    const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.ZHIPU_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "glm-4-flash",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        temperature: 0.35,
-        max_tokens: 650,
-        response_format: { type: "json_object" },
-      }),
-      signal: AbortSignal.timeout(30000),
+    const generated = await callChatJson({
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      temperature: 0.35,
+      maxTokens: 650,
+      timeoutMs: 30000,
     })
-    if (!response.ok) {
+    if (!generated) {
       return Response.json(fallbackAnswer(witness, userMessage, "模型审理暂时不可用，本轮已降级为证词整理，不会新增经历事实。"))
     }
 
-    const data = await response.json()
+    const data = generated.data
     // ===== P0-2：独立相关性审查判定无关，直接判未覆盖，不给模型凑答案的机会 =====
     const covered = await relevancePromise
     if (covered === false) {

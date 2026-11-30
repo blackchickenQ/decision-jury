@@ -22,6 +22,8 @@
 - **全新交互形态**：不是又一代聊，而是同题并行质询三位证人 + 行动裁决——有角色、有规则、有结局的庭审叙事。
 - **防编造机制**：逐字引用校验（`evidenceQuote` 必须是原文子串）+ 独立相关性审查（`judgeRelevance`），证词没有的信息就明说没有，不硬凑、不换人。
 - **看山笔记闭环**：每轮对质产出 `takeaway`，只有入卷的笔记参与最终裁决，过程可追溯。
+- **作者独立与防复读**：三位证人按作者去重；重复引用会明确标记，但不会重复进入看山笔记。
+- **行动协议同源**：最小动作、通过指标、停止条件与三步实验由同一份实验计划生成，避免人数、期限和阈值互相矛盾。
 - **刘看山 IP**：作为法庭引导员贯穿开场、控场、宣读，是流程角色不是贴皮 logo。
 
 ## 四、玩法（三种模式，均已实现）
@@ -72,10 +74,11 @@ npx next start
 | `ZHIHU_ACCESS_SECRET` | 知乎检索 Bearer Token |
 | `ZHIPU_API_KEY` | 智谱大模型 |
 
-评测（两套脚本，用途不同，不要混用）：
+质量检查（三套脚本，用途不同，不要混用）：
 
 - `python tests/run-eval-antifab.py` → 防编造断言 D01–D08，期望 **8/8 通过**（逐字引用有效性、诱导编造拦截、无关问题判 none、大样本压制），与 P0 修复配套，结果写入 `tests/raw-results-antifab.json`。
 - `python tests/run-eval.py` → 3 号的端到端真实模型质量验证（12 条，人工打分用），依赖同目录 `tests/search.json`（已入库），结果写入 `tests/raw-results.json`。
+- `python tests/smoke-product.py` → 产品级冒烟：三位证人作者独立、引用可回原文、裁决动作/指标/停止线使用同一组样本数。
 
 > 服务不在 3000 端口时，用 `EVAL_BASE_URL=http://localhost:3001 python tests/run-eval-antifab.py` 指定地址。
 

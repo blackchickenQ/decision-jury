@@ -54,11 +54,24 @@ function buildDemoWitnesses(caseFile: CaseFile) {
 
 function formatWitnesses(items: ZhihuItem[]) {
   const seen = new Set<string>()
+  const seenAuthors = new Set<string>()
   return items.filter((item) => {
     const key = item.Url || item.Title || ""
     if (!key || seen.has(key)) return false
+    // P0-1：真实证人必须有可核对的原文链接和足够长度的正文，
+    // 只有标题或一句话的条目不能入席，避免「身份与事实不符」的空壳证人
+    if (!item.Url) return false
+    if ((item.ContentText || "").trim().length < 60) return false
+    // 同一作者的不同回答不能占多个证人席，否则「三位经历过的人」
+    // 会退化成同一人的三篇摘要。没有作者信息时用原文 URL 作为唯一键。
+    const authorKey = (item.AuthorName || item.AuthorBadgeText || "")
+      .replace(/\s+/g, "")
+      .toLowerCase()
+    const uniqueKey = authorKey ? `author:${authorKey}` : `source:${key}`
+    if (seenAuthors.has(uniqueKey)) return false
     seen.add(key)
-    return Boolean(item.ContentText?.trim() || item.Title?.trim())
+    seenAuthors.add(uniqueKey)
+    return true
   }).slice(0, 3).map((item, index) => {
     const content = (item.ContentText || "").replace(/\s+/g, " ").trim().slice(0, 5000)
     const title = (item.Title || "").trim()
@@ -101,7 +114,8 @@ export async function POST(req: Request) {
 
     const url = new URL(ZHIHU_SEARCH_URL)
     url.searchParams.set("Query", query.slice(0, 100))
-    url.searchParams.set("Count", "8")
+    // 多取几条原始结果，给「不同作者」去重留出空间。
+    url.searchParams.set("Count", "12")
     const response = await fetch(url.toString(), {
       method: "GET",
       headers: {
