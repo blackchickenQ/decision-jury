@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
+import WitnessAvatar from "../witness-avatars"
 
 type Mode = "single" | "compare" | "premortem"
 type CaseFile = {
@@ -32,7 +33,20 @@ type Message = {
   coverage?: "direct" | "partial"
   evidenceQuote?: string
   duplicate?: boolean
+  appearOrder?: number
+  thinking?: boolean
+  tempId?: string
+  // 「我反对」交互：反对者消息 + 证人回应消息
+  objection?: boolean
+  objectionReason?: ObjectionReason
+  inBoundary?: boolean
 }
+type ObjectionReason = "环境变了" | "样本太小" | "和我情况不符"
+const OBJECTION_REASONS: { id: ObjectionReason; icon: string; label: string; hint: string }[] = [
+  { id: "环境变了", icon: "🌍", label: "环境变了", hint: "当时的前提，现在还成立吗？" },
+  { id: "样本太小", icon: "📊", label: "样本太小", hint: "一两个案例，能推广到我吗？" },
+  { id: "和我情况不符", icon: "🎯", label: "和我情况不符", hint: "我的条件和你不一样" },
+]
 type Insight = { text: string; witness: string; round: number; evidenceQuote?: string }
 type Strategy = "证据追问" | "适用性异议" | "行动追问"
 type RoundEvidenceItem = {
@@ -63,6 +77,11 @@ type WitnessResult = {
 }
 
 const MODE_NAMES: Record<Mode, string> = { single: "单案对质", compare: "二选一", premortem: "事前验尸" }
+const BLIND_ROLES = [
+  { label: "失败者", icon: "💥", tone: "loser" },
+  { label: "旁观者", icon: "👁", tone: "observer" },
+  { label: "成功者", icon: "🏆", tone: "winner" },
+]
 const STRATEGIES: Strategy[] = ["证据追问", "适用性异议", "行动追问"]
 const EMPTY_CASE: CaseFile = { mode: "single", decision: "", reason: "", constraint: "", options: [] }
 const normalizeQuote = (text: string) =>
@@ -99,6 +118,7 @@ export default function JuryPage() {
   const [insights, setInsights] = useState<Insight[]>([])
   const [latestRound, setLatestRound] = useState<RoundEvidence | null>(null)
   const [activeWitness, setActiveWitness] = useState(0)
+  const [revealed, setRevealed] = useState<number[]>([])
   const [asked, setAsked] = useState(0)
   const [input, setInput] = useState("")
   const [strategy, setStrategy] = useState<Strategy>("证据追问")
@@ -108,6 +128,17 @@ export default function JuryPage() {
   const [warning, setWarning] = useState("")
   const [error, setError] = useState("")
   const [retryQuestion, setRetryQuestion] = useState<{ text: string; method: Strategy } | null>(null)
+  const [intro, setIntro] = useState(true)
+  // 「我反对」弹层：针对某条证人发言发起
+  const [objectionTarget, setObjectionTarget] = useState<{ messageIndex: number; witnessIndex: number; quote: string } | null>(null)
+  const [objectionReason, setObjectionReason] = useState<ObjectionReason | null>(null)
+  const [objectionNote, setObjectionNote] = useState("")
+  const [objectionBusy, setObjectionBusy] = useState(false)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setIntro(false), 3200)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -122,12 +153,12 @@ export default function JuryPage() {
         currentCase = { ...EMPTY_CASE, decision, reason: localStorage.getItem("jury_reason") || "" }
       }
     } catch {
-      router.replace("/")
+      router.replace("/start")
       return
     }
 
     if (!currentCase.decision) {
-      router.replace("/")
+      router.replace("/start")
       return
     }
     setCaseFile(currentCase)
@@ -186,7 +217,7 @@ export default function JuryPage() {
   useEffect(() => {
     if (loading || !caseFile.decision || !witnesses.length) return
     localStorage.setItem("jury_witnesses", JSON.stringify(witnesses))
-    localStorage.setItem("jury_messages", JSON.stringify(messages))
+    localStorage.setItem("jury_messages", JSON.stringify(messages.filter((message) => !message.thinking)))
     localStorage.setItem("jury_insights", JSON.stringify(insights))
     localStorage.setItem("jury_latest_round", JSON.stringify(latestRound))
     localStorage.setItem("jury_asked", String(asked))
@@ -242,7 +273,6 @@ export default function JuryPage() {
         return a.data?.coverage === "direct" ? -1 : 1
       })
       const failed = results.filter((result) => result.error).length
-      const additions: Message[] = []
       const newInsights: Insight[] = []
       const priorQuotes = new Set(
         messages
@@ -275,37 +305,57 @@ export default function JuryPage() {
       }
       setLatestRound(roundEvidence)
 
-      suitable.forEach((result) => {
-        const data = result.data as DebateData
-        const takeaway = data.takeaway || "这条经历只能作为局部证据，仍需结合你的限制条件判断。"
-        const quote = data.evidenceQuote?.trim()
-        const duplicate = Boolean(quote && priorQuotes.has(normalizeQuote(quote)))
-        additions.push(
-          {
-            role: "witness",
-            text: data.reply || "",
-            who: result.witness.name,
-            witnessIndex: result.witnessIndex,
-            coverage: data.coverage === "direct" ? "direct" : "partial",
-            evidenceQuote: data.evidenceQuote,
-            duplicate,
-          },
-        )
-        if (!duplicate) {
-          additions.push({ role: "guide", text: `${result.witness.name}：${takeaway}`, note: true })
-          newInsights.push({ text: takeaway, witness: result.witness.name, round: nextAsked, evidenceQuote: data.evidenceQuote })
-        }
-      })
-
       if (suitable.length) {
         const notCovered = Math.max(0, witnesses.length - suitable.length - failed)
-        additions.push({
+        let appearOrder = 0
+
+        for (const result of suitable) {
+          const data = result.data as DebateData
+          const takeaway = data.takeaway || "这条经历只能作为局部证据，仍需结合你的限制条件判断。"
+          const quote = data.evidenceQuote?.trim()
+          const duplicate = Boolean(quote && priorQuotes.has(normalizeQuote(quote)))
+          const tempId = `thinking-${nextAsked}-${result.witnessIndex}`
+
+          setMessages((previous) => [...previous, {
+            role: "witness",
+            text: "正在回想那段经历……",
+            who: result.witness.name,
+            witnessIndex: result.witnessIndex,
+            thinking: true,
+            tempId,
+          }])
+
+          await new Promise((resolve) => window.setTimeout(resolve, 1200))
+
+          setMessages((previous) => previous.map((message) => message.tempId === tempId
+            ? {
+                role: "witness",
+                text: data.reply || "",
+                who: result.witness.name,
+                witnessIndex: result.witnessIndex,
+                coverage: data.coverage === "direct" ? "direct" : "partial",
+                evidenceQuote: data.evidenceQuote,
+                duplicate,
+                appearOrder: appearOrder++,
+              }
+            : message))
+
+          if (!duplicate) {
+            newInsights.push({ text: takeaway, witness: result.witness.name, round: nextAsked, evidenceQuote: data.evidenceQuote })
+            await new Promise((resolve) => window.setTimeout(resolve, 650))
+            setMessages((previous) => [...previous, { role: "guide", text: `${result.witness.name}：${takeaway}`, note: true, appearOrder: appearOrder++ }])
+          }
+
+          await new Promise((resolve) => window.setTimeout(resolve, 450))
+        }
+
+        setMessages((previous) => [...previous, {
           role: "guide",
           text: newInsights.length
             ? `本轮已同题核对 ${witnesses.length} 位证人，采纳 ${suitable.length} 份相关回应，其中 ${newInsights.length} 条形成新笔记${notCovered > 0 ? `，${notCovered} 位证人的经历未覆盖此问题` : ""}${failed > 0 ? `，${failed} 位回应失败` : ""}。只有新入卷证据会参与最终裁决。`
             : "本轮回应复用了已经入卷的原文，没有新增笔记；这回合已经计入进度。下一问请聚焦时间、成本、失败信号或适用边界，避免重复同一结论。",
-        })
-        setMessages((previous) => [...previous, ...additions])
+          appearOrder: appearOrder++,
+        }])
         if (newInsights.length) setInsights((previous) => [...previous, ...newInsights])
         setAsked(nextAsked)
         const modelWarning = results.map((result) => result.data?.warning).filter(Boolean)[0]
@@ -329,9 +379,116 @@ export default function JuryPage() {
     }
   }
 
-  const handleObjection = () => {
+  const fillApplicabilityQuestion = () => {
     setStrategy("适用性异议")
     setInput("我认为这些经历未必适用于我，因为我的情况是 ")
+  }
+
+  const openObjection = (messageIndex: number, message: Message) => {
+    if (isTyping || isGenerating || objectionBusy) return
+    const witnessIndex = message.witnessIndex ?? 0
+    setObjectionTarget({
+      messageIndex,
+      witnessIndex,
+      quote: message.evidenceQuote || message.text,
+    })
+    setObjectionReason(null)
+    setObjectionNote("")
+  }
+
+  const closeObjection = () => {
+    if (objectionBusy) return
+    setObjectionTarget(null)
+    setObjectionReason(null)
+    setObjectionNote("")
+  }
+
+  const submitObjection = async () => {
+    if (!objectionTarget || !objectionReason || objectionBusy) return
+    const target = objectionTarget
+    const reason = objectionReason
+    const note = objectionNote.trim()
+    const witness = witnesses[target.witnessIndex]
+    if (!witness) return
+
+    setObjectionBusy(true)
+    // 用户反对的气泡先入流
+    setMessages((previous) => [...previous, {
+      role: "user",
+      text: `我反对（${reason}）${note ? `：${note}` : "。"}`,
+      objection: true,
+      objectionReason: reason,
+    }])
+    closeObjectionAllowBusy()
+
+    try {
+      const response = await fetch("/api/objection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          witness,
+          reason,
+          userNote: note,
+          caseFile,
+          history: messages.slice(-8),
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || data.error || "反对回应失败")
+
+      // 证人先「翻找当时的前提」，再给出回应
+      const tempId = `objection-think-${Date.now()}`
+      setMessages((previous) => [...previous, {
+        role: "witness",
+        text: "我在回想那段经历的前提……",
+        who: witness.name,
+        witnessIndex: target.witnessIndex,
+        objection: true,
+        thinking: true,
+        tempId,
+      }])
+      await new Promise((resolve) => window.setTimeout(resolve, 1300))
+
+      const covered = data.coverage !== "none"
+      setMessages((previous) => previous.map((message) => message.tempId === tempId
+        ? {
+            role: "witness",
+            text: data.reply || "这个我没法判断。",
+            who: witness.name,
+            witnessIndex: target.witnessIndex,
+            objection: true,
+            objectionReason: reason,
+            inBoundary: Boolean(data.inBoundary),
+            evidenceQuote: data.evidenceQuote,
+            coverage: data.coverage === "direct" ? "direct" : "partial",
+          }
+        : message))
+
+      // 只有正面回应（有 boundary 依据）才记入案卷，不计入三回合
+      if (covered && data.takeaway) {
+        setInsights((previous) => [...previous, {
+          text: `【${reason}·反对】${data.takeaway}`,
+          witness: witness.name,
+          round: asked,
+          evidenceQuote: data.evidenceQuote,
+        }])
+      }
+    } catch (reason2: unknown) {
+      setError(reason2 instanceof Error ? reason2.message : "反对回应失败，请重试")
+      setMessages((previous) => [...previous, {
+        role: "guide",
+        text: "这次反对没有拿到回应，可以换个证人再试。",
+      }])
+    } finally {
+      setObjectionBusy(false)
+    }
+  }
+
+  // 关闭弹层但保留 busy（提交时立即收起弹层，等回应结束再解锁）
+  const closeObjectionAllowBusy = () => {
+    setObjectionTarget(null)
+    setObjectionReason(null)
+    setObjectionNote("")
   }
 
   const handleVerdict = async () => {
@@ -363,11 +520,65 @@ export default function JuryPage() {
       : "每个问题都会询问全部证人。我会只保留相关回应，并整理成能用于裁决的笔记。"
 
   return (
-    <main className="jury-shell">
+    <main className="jury-shell jury-page-enter">
+      {intro && (
+        <div className="jury-intro" aria-hidden="true">
+          <div className="intro-ring" />
+          <div className="intro-gavel"><span>审</span></div>
+          <div className="intro-title">庭 审 即 将 开 始</div>
+          <div className="intro-line" />
+        </div>
+      )}
+
+      {objectionTarget && (
+        <div className="objection-overlay" role="dialog" aria-modal="true" aria-label="提出反对" onClick={closeObjection}>
+          <div className="objection-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="objection-modal-top">
+              <span className="objection-kicker">OBJECTION · 当庭反对</span>
+              <button type="button" className="objection-close" onClick={closeObjection} disabled={objectionBusy} aria-label="关闭">×</button>
+            </div>
+            <h2>我反对</h2>
+            <p className="objection-sub">你正在质疑 <b>{witnesses[objectionTarget.witnessIndex]?.name || "这位证人"}</b> 的证词。选择你的理由，证人会用自己经历里的适用边界来回应。</p>
+            <div className="objection-quote">「{objectionTarget.quote}」</div>
+            <div className="objection-reasons">
+              {OBJECTION_REASONS.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={`objection-reason ${objectionReason === item.id ? "selected" : ""}`}
+                  onClick={() => setObjectionReason(item.id)}
+                  disabled={objectionBusy}
+                >
+                  <span className="objection-reason-icon">{item.icon}</span>
+                  <strong>{item.label}</strong>
+                  <small>{item.hint}</small>
+                </button>
+              ))}
+            </div>
+            <label className="objection-note">
+              <span>补充你的情况（选填，会让回应更贴合你）</span>
+              <textarea
+                value={objectionNote}
+                onChange={(event) => setObjectionNote(event.target.value)}
+                placeholder="例如：我这里没有当时的渠道红利 / 我只有一个人的时间……"
+                maxLength={200}
+                disabled={objectionBusy}
+              />
+            </label>
+            <div className="objection-actions">
+              <button type="button" className="objection-cancel" onClick={closeObjection} disabled={objectionBusy}>算了</button>
+              <button type="button" className="objection-submit" onClick={() => void submitObjection()} disabled={!objectionReason || objectionBusy}>
+                {objectionBusy ? "证人正在回想……" : "敲槌反对 →"}
+              </button>
+            </div>
+            <p className="objection-footnote">证人只能用自己的证词回应；没有依据时会直接说「这个我没法判断」，不会编造前提，也不会替你下结论。</p>
+          </div>
+        </div>
+      )}
       <header className="jury-header">
-        <Link className="brand" href="/"><span className="brand-mark">决</span><span>决策陪审团<small>HEARING ROOM</small></span></Link>
+        <Link className="brand" href="/start"><span className="brand-mark">决</span><span>决策陪审团<small>HEARING ROOM</small></span></Link>
         <div className="hearing-status"><span className="live-dot" />{MODE_NAMES[caseFile.mode]}审理中</div>
-        <Link className="text-link" href="/">退出本案</Link>
+        <Link className="text-link" href="/start">退出本案</Link>
       </header>
 
       <section className="case-strip">
@@ -393,129 +604,76 @@ export default function JuryPage() {
           <div><span className="file-kicker">SUMMONING WITNESSES</span><h1>刘看山正在传唤证人</h1><p>寻找与「{caseFile.decision}」相关的知乎真实经历，并把原文装订进案卷。</p><div className="loading-line"><span /></div></div>
         </section>
       ) : (
-        <div className="jury-layout">
+        <div className="jury-layout prep-layout">
           <aside className="witness-panel">
-            <div className="panel-heading"><span>WITNESSES</span><h2>证人席</h2><p>同题询问全部证人，点击仅查看证词</p></div>
-            <div className="witness-list">
-              {witnesses.map((witness, index) => (
-                <div
-                  role="button"
-                  tabIndex={0}
-                  key={`${witness.name}-${index}`}
-                  className={`witness-card ${index === activeWitness ? "active" : ""}`}
-                  style={{ animationDelay: `${0.12 * index + 0.05}s` }}
-                  onClick={() => setActiveWitness(index)}
-                  onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveWitness(index) }}
-                >
-                  <div className="witness-card-top"><span>{witness.name}</span><b>{String(index + 1).padStart(2, "0")}</b></div>
-                  <div className="witness-role">{witness.role || "经历核对"}{witness.isDemo ? <i>演示</i> : <i className="real">真实知乎回答</i>}</div>
-                  <strong>{witness.tag}</strong>
-                  <p>{witness.quote}</p>
-                  {witness.sourceUrl && !witness.isDemo
-                    ? <a href={witness.sourceUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>知乎原文 ↗</a>
-                    : <small>无真实原文 · 仅演示机制</small>}
-                </div>
-              ))}
+            <div className="panel-heading">
+              <span>WITNESSES</span><h2>证人席 · 盲盒</h2>
+              <p>三位证词锁进盲盒，想看哪位由你点开</p>
+              <button className="reveal-all-btn" type="button" onClick={() => setRevealed(witnesses.map((_, index) => index))} disabled={revealed.length >= witnesses.length}>全部揭晓</button>
             </div>
-          </aside>
-
-          <section className="hearing-panel">
-            <div className="hearing-panel-head">
-              <div><span>ROUND {currentRound} / 3</span><h2>同题交叉质询 · {witnesses.length} 位证人</h2></div>
-              <button type="button" onClick={handleObjection} disabled={isTyping}>质疑适用性</button>
-            </div>
-
-            <div className="chat-stream">
-              {messages.map((message, index) => (
-                <div key={index} className={`message-row ${message.role} ${message.note ? "note" : ""}`}>
-                  {message.role === "guide" && <div className="guide-avatar">{message.note ? "笔" : "刘"}</div>}
-                  <div className="message-bubble">
-                    {message.role === "witness" && <span className="message-who">{message.who} · {message.coverage === "direct" ? "直接相关" : "部分相关"}{message.duplicate ? " · 重复引用，不计新笔记" : ""}</span>}
-                    {message.role === "guide" && <span className="message-who">{message.note ? "刘看山的看山笔记" : "刘看山 · 主持"}</span>}
-                    <p>{message.text}</p>
-                    {message.role === "witness" && message.evidenceQuote && (
-                      <blockquote className="evidence-quote">证词原文：「{message.evidenceQuote}」</blockquote>
-                    )}
-                    {message.role === "witness" && message.witnessIndex !== undefined && witnesses[message.witnessIndex]?.sourceUrl && !witnesses[message.witnessIndex]?.isDemo && (
-                      <a href={witnesses[message.witnessIndex]?.sourceUrl} target="_blank" rel="noreferrer">核对这段知乎原文 ↗</a>
+            <div className="witness-list blind-witness-list">
+              {witnesses.map((witness, index) => {
+                const role = BLIND_ROLES[index] ?? BLIND_ROLES[0]
+                const isRevealed = revealed.includes(index)
+                return (
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    key={`${witness.name}-${index}`}
+                    className={`witness-card blind-witness ${role.tone} ${isRevealed ? "revealed" : ""} ${index === activeWitness ? "active" : ""}`}
+                    style={{ animationDelay: `${0.12 * index + 0.05}s` }}
+                    onClick={() => { if (!isRevealed) setRevealed((previous) => [...previous, index]); setActiveWitness(index) }}
+                    onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { if (!isRevealed) setRevealed((previous) => [...previous, index]); setActiveWitness(index) } }}
+                  >
+                    {!isRevealed ? (
+                      <div className="blind-witness-box">
+                        <span className="bwb-lid" />
+                        <span className="bwb-body"><span className="bwb-icon">{role.icon}</span><strong>{role.label}</strong><small>点击揭晓证词</small></span>
+                        <span className="bwb-ribbon-v" />
+                        <span className="bwb-knot">?</span>
+                        <b className="bwb-index">{String(index + 1).padStart(2, "0")}</b>
+                      </div>
+                    ) : (
+                      <div className="blind-witness-reveal">
+                        <div className="reveal-identity">
+                          <WitnessAvatar index={index} className="witness-avatar" />
+                          <span className="reveal-role-tag" data-tone={role.tone}>{role.icon} {role.label}视角</span>
+                        </div>
+                        <div className="witness-card-body">
+                          <div className="witness-card-top"><span>{witness.name}</span><b>{String(index + 1).padStart(2, "0")}</b></div>
+                          <div className="witness-role">{witness.role || "经历核对"}{witness.isDemo ? <i>演示</i> : <i className="real">真实知乎回答</i>}</div>
+                          <strong>{witness.tag}</strong>
+                          <p>{witness.quote}</p>
+                          {witness.sourceUrl && !witness.isDemo
+                            ? <a href={witness.sourceUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>知乎原文 ↗</a>
+                            : <small>无真实原文 · 仅演示机制</small>}
+                        </div>
+                      </div>
                     )}
                   </div>
-                </div>
-              ))}
-              {isTyping && (
-                <div className="message-row witness"><div className="message-bubble typing"><span className="message-who">刘看山正在收集 {witnesses.length} 位证人的回应</span><div><i /><i /><i /></div></div></div>
-              )}
-              <div ref={chatEnd} />
+                )
+              })}
             </div>
+            <p className="blind-witness-note">「失败者 / 旁观者 / 成功者」仅为叙事标签，不代表证人真实身份；证词来自真实知乎回答或已标注的演示角色。</p>
+          </aside>
 
-            <div className="question-workbench">
-              <div className="guide-questions"><span>刘看山推荐这样问（将询问全部证人）</span><div>{hints.map((hint, index) => <button type="button" key={hint} disabled={isTyping || asked >= 3} onClick={() => { setStrategy(STRATEGIES[index]); void sendQuestion(hint, STRATEGIES[index]) }}>{hint}</button>)}</div></div>
-              <div className="strategy-tabs">{STRATEGIES.map((item) => <button type="button" key={item} className={strategy === item ? "active" : ""} onClick={() => setStrategy(item)}>{item}</button>)}</div>
-              <div className="question-input">
-                <input
-                  value={input}
-                  onChange={(event) => setInput(event.target.value)}
-                  onKeyDown={(event) => { if (event.key === "Enter") void sendQuestion(input) }}
-                  placeholder={asked >= 3 ? "三回合已完成，请生成行动裁决" : `以「${strategy}」向全部 ${witnesses.length} 位证人发问……`}
-                  disabled={isTyping || isGenerating || asked >= 3}
-                />
-                <button type="button" onClick={() => void sendQuestion(input)} disabled={!input.trim() || isTyping || isGenerating || asked >= 3}>发问</button>
+          <section className="hearing-panel prep-panel">
+            <div className="prep-stage">
+              <div className="prep-mascot"><LiuKanshan pose="guide" /></div>
+              <span className="prep-kicker">READY TO QUESTION / 开庭准备完成</span>
+              <h2>证人已到席，<br />准备好开始询问了吗？</h2>
+              <p className="prep-lead">三位证词已锁进盲盒。想看哪位由你点开；准备好后，进入询问室向全部证人同题发问。每个问题都会依次得到三位的回应。</p>
+              <div className="prep-steps">
+                <span><b>01</b>点开盲盒看证词</span>
+                <span><b>02</b>进入询问室发问</span>
+                <span><b>03</b>三回合后出裁决</span>
               </div>
-              <button className="ask-for-me" type="button" disabled={isTyping || asked >= 3} onClick={() => { const index = asked % 3; setStrategy(STRATEGIES[index]); void sendQuestion(hints[index], STRATEGIES[index]) }}>不知道怎么问？让刘看山替我追问</button>
+              <button className="start-questioning" type="button" onClick={() => router.push("/hearing")}>
+                <span>开始询问</span><b>→</b>
+              </button>
+              <p className="prep-footnote">进入后可用「我反对」当庭质疑，看山笔记在右侧悬浮窗随时查看</p>
             </div>
           </section>
-
-          <aside className="notes-panel">
-            <div className="judge-companion"><LiuKanshan pose={asked >= 3 ? "verdict" : "guide"} /><div><span>刘看山 · 证据引导员</span><p>{guideText}</p></div></div>
-            <div className="round-progress">
-              {[0, 1, 2].map((index) => <div key={index} className={index < asked ? "done" : index === asked ? "current" : ""}><span>{index < asked ? "✓" : index + 1}</span><p>{["核对事实", "挑战边界", "形成行动"][index]}</p></div>)}
-            </div>
-            {latestRound && (
-              <section className="round-evidence" aria-live="polite">
-                <div className="round-evidence-head">
-                  <div><span>本轮证据对照</span><strong>第 {latestRound.round} 回合</strong></div>
-                  <small>{latestRound.strategy}</small>
-                </div>
-                <p className="round-evidence-question">{latestRound.question}</p>
-                <div className="round-evidence-list">
-                  {latestRound.items.map((item) => {
-                    const witness = witnesses[item.witnessIndex]
-                    if (!witness) return null
-                    const statusLabel = item.status === "direct"
-                      ? "直接相关"
-                      : item.status === "partial"
-                        ? "部分相关"
-                        : item.status === "failed"
-                          ? "本轮失败"
-                          : "未覆盖"
-                    return (
-                      <article className={`round-evidence-card ${item.status}`} key={`${latestRound.round}-${item.witnessIndex}`}>
-                        <div>
-                          <strong>{witness.name}</strong>
-                          <span>{witness.role || "经历核对"} · {statusLabel}</span>
-                        </div>
-                        <p>{item.quote ? `「${item.quote}」` : item.status === "none" ? "这句证词里没有能回答本问题的经历。" : "本席暂时没有拿到可用回应。"}</p>
-                        <footer>
-                          {item.duplicate && <em>重复引用</em>}
-                          {witness.sourceUrl && !witness.isDemo && <a href={witness.sourceUrl} target="_blank" rel="noreferrer">原文 ↗</a>}
-                        </footer>
-                      </article>
-                    )
-                  })}
-                </div>
-                <p className="round-evidence-note">重复引用会被标出，且不会重复进入看山笔记；三回合仍按你实际提问次数计算。</p>
-              </section>
-            )}
-            <div className="notes-heading"><span>看山笔记</span><b>{insights.length} 条入卷</b></div>
-            <div className="insight-list">
-              {!insights.length && <div className="empty-notes">每一轮回答都会被压缩成一条可用于裁决的证据，不再让对话散掉。</div>}
-              {insights.map((insight, index) => <div className="insight-card" key={`${insight.round}-${index}`}><span>证据 {String(index + 1).padStart(2, "0")} · {insight.witness}</span><p>{insight.text}</p></div>)}
-            </div>
-            <button className="verdict-cta" type="button" disabled={!asked || isGenerating || isTyping} onClick={() => void handleVerdict()}>
-              {isGenerating ? "刘看山正在合议……" : asked >= 3 ? "出具行动裁决 →" : `提前合议（已问 ${asked}/3）→`}
-            </button>
-            <p className="notes-footnote">建议完成三回合；证据足够时也可提前裁决。</p>
-          </aside>
         </div>
       )}
     </main>

@@ -3,6 +3,8 @@
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import LiuKanshan from "../liu-kanshan"
+import WitnessAvatar from "../witness-avatars"
+import { addReview, getReviewFor, formatDate } from "../review"
 
 type Witness = { name: string; tag: string; quote: string; sourceUrl?: string; role?: string; isDemo?: boolean }
 type ExperimentStep = { title: string; detail: string; metric: string }
@@ -33,6 +35,12 @@ function getReviewDate(createdAt?: string) {
   return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(base)
 }
 
+// 印章结论：裁决文案含明确否定/放弃信号则盖「驳回」，否则盖「有条件通过」。
+function getStamp(text: string): { label: string; tone: "reject" | "pass" } {
+  const reject = /驳回|否决|不通过|不予|放弃|停止投入|暂缓|不建议|应当退出|不要做|劝退|不可行|风险过高/
+  return reject.test(text) ? { label: "驳回", tone: "reject" } : { label: "有条件通过", tone: "pass" }
+}
+
 export default function VerdictPage() {
   const [caseFile, setCaseFile] = useState<CaseFile>({})
   const [witnesses, setWitnesses] = useState<Witness[]>([])
@@ -41,6 +49,14 @@ export default function VerdictPage() {
   const [checked, setChecked] = useState<boolean[]>([])
   const [copyStatus, setCopyStatus] = useState("")
   const [reviewDate, setReviewDate] = useState("14 天后复盘")
+  const [intro, setIntro] = useState(true)
+  const [reviewJoined, setReviewJoined] = useState(false)
+  const [joinedDate, setJoinedDate] = useState("")
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setIntro(false), 3500)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   useEffect(() => {
     const initialize = window.setTimeout(() => {
@@ -60,6 +76,9 @@ export default function VerdictPage() {
         const parsed = JSON.parse(rawVerdict) as VerdictData
         setVerdict(parsed)
         setChecked((parsed.conditions || []).map(() => false))
+        const existingReview = getReviewFor(parsed.verdict)
+        setReviewJoined(Boolean(existingReview))
+        setJoinedDate(existingReview ? formatDate(existingReview.reviewAt) : "")
       }
     } catch {
       setCopyStatus("案卷读取不完整，请返回重新审理")
@@ -94,10 +113,30 @@ export default function VerdictPage() {
     }
   }
 
+  const stamp = getStamp(verdict?.verdict || verdict?.summary || "")
+
+  const joinReview = () => {
+    if (reviewJoined) return
+    const record = addReview({ decision: caseFile.decision || "未填写的决定", verdict: verdict?.verdict || "行动裁决" })
+    setReviewJoined(true)
+    setJoinedDate(formatDate(record.reviewAt))
+  }
+
   return (
-    <main className="verdict-shell">
+    <main className={`verdict-shell ${intro ? "" : "verdict-ready"}`}>
+      {intro && (
+        <div className="verdict-intro no-print" aria-hidden="true">
+          <div className="verdict-intro-ring" />
+          <div className="verdict-intro-gavel">
+            <span className="vg-head" />
+            <span className="vg-handle" />
+          </div>
+          <div className={`verdict-intro-stamp ${stamp.tone}`}>{stamp.label}</div>
+          <div className="verdict-intro-caption">法槌落定 · 本庭裁决如下</div>
+        </div>
+      )}
       <header className="verdict-header no-print">
-        <Link className="brand" href="/"><span className="brand-mark">决</span><span>决策陪审团<small>ACTION VERDICT</small></span></Link>
+        <Link className="brand" href="/start"><span className="brand-mark">决</span><span>决策陪审团<small>ACTION VERDICT</small></span></Link>
         <div><button type="button" onClick={() => void copyVerdict()}>复制摘要</button><button type="button" onClick={() => window.print()}>打印 / 保存</button></div>
       </header>
       {copyStatus && <div className="copy-status no-print">{copyStatus}</div>}
@@ -214,7 +253,17 @@ export default function VerdictPage() {
           <div className="section-heading"><span>{sectionNo(6)} / 证词溯源</span><h2>结论可以争论，来源必须能核对</h2></div>
           <div className="evidence-list">
             {witnesses.map((witness, index) => (
-              <div className="evidence-item" key={`${witness.name}-${index}`}><b>{String(index + 1).padStart(2, "0")}</b><div><span>{witness.name} · {witness.role || "经历核对"} · {witness.tag}</span><p>{witness.quote}</p>{witness.sourceUrl && !witness.isDemo ? <a href={witness.sourceUrl} target="_blank" rel="noreferrer">查看知乎原文 ↗</a> : <small>演示角色，无真实原文</small>}</div></div>
+              <div className="evidence-item" key={`${witness.name}-${index}`}>
+                <WitnessAvatar index={index} className="evidence-avatar" />
+                <div className="evidence-item-body">
+                  <b>{String(index + 1).padStart(2, "0")}</b>
+                  <div>
+                    <span>{witness.name} · {witness.role || "经历核对"} · {witness.tag}</span>
+                    <p>{witness.quote}</p>
+                    {witness.sourceUrl && !witness.isDemo ? <a href={witness.sourceUrl} target="_blank" rel="noreferrer">查看知乎原文 ↗</a> : <small>演示角色，无真实原文</small>}
+                  </div>
+                </div>
+              </div>
             ))}
           </div>
         </section>
@@ -222,7 +271,18 @@ export default function VerdictPage() {
         <footer className="document-footer"><span>本裁决基于公开回答重构角色与用户输入生成，不冒充原作者，不构成医疗、法律或投资建议。</span><span>决策陪审团 · 先开庭，再决定</span></footer>
       </article>
 
-      <div className="verdict-actions no-print"><Link href="/jury">← 返回对质</Link><Link className="new-case" href="/">审理新决定 →</Link></div>
+      <div className="verdict-review-cta no-print">
+        <div>
+          <span className="review-cta-kicker">14 DAYS LATER / 复盘约定</span>
+          <strong>{reviewJoined ? `已约定：${joinedDate || "14 天后"}，到期首页会提醒你` : "把这份裁决存进 14 天后的提醒"}</strong>
+          <p>{reviewJoined ? "到期后首页会弹出「你 14 天前的那个决定，现在怎么样了？」" : "真正验证一个决定，要等行动留下痕迹。加入后到期首页会来问你。"}</p>
+        </div>
+        <button className={`join-review-btn ${reviewJoined ? "joined" : ""}`} type="button" onClick={joinReview} disabled={reviewJoined}>
+          {reviewJoined ? "✓ 已加入复盘" : "加入 14 天后复盘"}
+        </button>
+      </div>
+
+      <div className="verdict-actions no-print"><Link href="/jury">← 返回对质</Link><Link className="new-case" href="/case">审理新决定 →</Link></div>
     </main>
   )
 }
