@@ -1,12 +1,94 @@
+import { callChatJson } from "../llm"
+
 type CaseFile = {
   mode?: "single" | "compare" | "premortem"
   decision?: string
   reason?: string
   constraint?: string
   options?: string[]
+  coreUnknown?: string
 }
 type ExperimentStep = { title: string; detail: string; metric: string }
 type JsonObject = Record<string, unknown>
+type WitnessInput = {
+  name?: string
+  tag?: string
+  quote?: string
+  content?: string
+  sourceUrl?: string
+  isDemo?: boolean
+}
+type EvidenceItem = {
+  claim: string
+  quote: string
+  witness: string
+  sourceUrl?: string
+  isDemo?: boolean
+}
+type ComparisonRow = {
+  dimension: string
+  aScore: number | null
+  aBasis: string
+  bScore: number | null
+  bBasis: string
+}
+type ExperimentPlan = {
+  days: number
+  sampleSize: number
+  unit: string
+  channel: string
+  target: string
+  task: string
+  passCount: number
+  passSignal: string
+  stopCount: number
+  stopRule: string
+}
+type DecisionBranches = {
+  ifPass: string
+  ifMixed: string
+  ifFail: string
+}
+
+// 证据引用与原文比对用的归一化：去空白与中英文标点，避免格式差异误判
+function normalizeText(s: string) {
+  return s.replace(/[\s，。！？；：、""''（）()【】\[\]—\-…·,.!?;:]/g, "")
+}
+
+// 二选一玩法的固定比较维度：A/B 必须使用同一把尺，不允许各说各话
+const COMPARE_DIMENSIONS = ["日常内容与职责", "成长与能力出口", "收入与实际成本", "风险与个人底线", "退出与转向路径"]
+
+function fallbackComparison(): ComparisonRow[] {
+  return COMPARE_DIMENSIONS.map((dimension) => ({
+    dimension,
+    aScore: null,
+    aBasis: "证据不足，用同一张清单核对",
+    bScore: null,
+    bBasis: "证据不足，用同一张清单核对",
+  }))
+}
+
+// 从看山笔记还原可追溯证据：只保留带逐字引用、且能通过原文子串校验的条目
+function buildEvidenceFromInsights(insights: { text?: string; witness?: string; evidenceQuote?: string }[], witnesses: WitnessInput[]): EvidenceItem[] {
+  const result: EvidenceItem[] = []
+  for (const insight of insights) {
+    const quote = (insight.evidenceQuote || "").trim()
+    if (!quote || normalizeText(quote).length < 8) continue
+    const witness = witnesses.find((item) => item.name === insight.witness)
+    if (!witness) continue
+    const source = witness.content || witness.quote || ""
+    if (!normalizeText(source).includes(normalizeText(quote))) continue
+    result.push({
+      claim: insight.text || "对质中形成的判断",
+      quote,
+      witness: `${witness.name || "证人"} · ${witness.tag || "作者"}`,
+      sourceUrl: witness.sourceUrl,
+      isDemo: witness.isDemo,
+    })
+    if (result.length >= 6) break
+  }
+  return result
+}
 
 function parseJsonObject(rawContent: string): JsonObject {
   const cleaned = rawContent.replace(/```json|```/gi, "").trim()
@@ -60,7 +142,27 @@ type Verdict = {
   conditions: string[]
   experimentSteps: ExperimentStep[]
   dissent: string
+  evidences?: EvidenceItem[]
+  comparison?: ComparisonRow[]
+  coreUnknown?: string
+  branches?: DecisionBranches
   warning?: string
+}
+
+function buildDecisionBranches(caseFile: CaseFile, plan?: ExperimentPlan | null): DecisionBranches {
+  const base = `「${caseFile.decision || "这个决定"}」`
+  if (plan) {
+    return {
+      ifPass: `达到 ${plan.passCount}/${plan.sampleSize} 项有效信号后，再追加下一阶段投入，不直接做不可逆决定。`,
+      ifMixed: `结果落在停止线与通过线之间时，保留低成本验证，继续观察而不扩大投入。`,
+      ifFail: `少于 ${plan.stopCount} 项有效信号时，${plan.stopRule}。`,
+    }
+  }
+  return {
+    ifPass: `${base}达到约定通过线后，再进入下一阶段，不一次性押上全部资源。`,
+    ifMixed: `${base}结果不明确时，先保留当前路径，只增加一次更小的验证。`,
+    ifFail: "证据低于停止线时，暂停加码并重新界定目标用户或核心问题。",
+  }
 }
 
 function fallbackVerdict(caseFile: CaseFile, insights: { text?: string }[]): Verdict {
@@ -87,6 +189,7 @@ function fallbackVerdict(caseFile: CaseFile, insights: { text?: string }[]): Ver
         { title: "做一次反向选择", detail: `分别写下“为什么不选 A”和“为什么不选 B”，检查理由是否来自事实。${stopCondition}。`, metric: "1 条有证据支持的排除理由和 1 个当前优先项" },
       ],
       dissent: "如果出现一个明显更好的直属负责人或具体岗位内容，它可能比 A / B 的类型标签更值得优先选择。",
+      comparison: fallbackComparison(),
       warning: "模型裁决暂不可用，当前使用二选一专属的比较实验模板。",
     }
   }
@@ -144,108 +247,250 @@ export async function POST(req: Request) {
     const body = await req.json()
     caseFile = body.caseFile || { decision: body.decision, mode: "single", options: [] }
     insights = Array.isArray(body.insights) ? body.insights : []
-    const witnesses = Array.isArray(body.witnesses) ? body.witnesses : []
+    const witnesses: WitnessInput[] = Array.isArray(body.witnesses) ? body.witnesses : []
     const messages = Array.isArray(body.messages) ? body.messages : []
     const fallback = fallbackVerdict(caseFile, insights)
+    const fallbackEvidence = buildEvidenceFromInsights(insights, witnesses)
+    const fallbackBranches = buildDecisionBranches(caseFile)
+    const fallbackCoreUnknown = caseFile.coreUnknown || `「${caseFile.reason || "当前判断"}」是否真的会转化为可观察行动？`
     if (!process.env.ZHIPU_API_KEY) {
-      return Response.json({ ...fallback, warning: "模型密钥未配置，当前展示结构化行动模板；接入模型后会结合对质记录细化。" })
+      return Response.json({
+        ...fallback,
+        evidences: fallbackEvidence,
+        coreUnknown: fallbackCoreUnknown,
+        branches: fallbackBranches,
+        warning: "模型密钥未配置，当前展示结构化行动模板；接入模型后会结合对质记录细化。",
+      })
     }
 
     const systemPrompt = `你是决策陪审团的主审官，刘看山负责宣读你的裁决。
 你的目标不是评价用户是否勇敢，而是把对质结果变成一份低成本、可验证、有停止线的行动方案。
 只能把证词中存在的经历当事实；可以清楚标注推理。不得虚构用户已经做过的验证。
 方案必须适合一个普通个人在七天内、用很低的成本完成。不要把需要团队、大额投放或上千样本才能做的事情写成最小实验。
+实验动作必须是可撤回的验证动作。辞职、休学、全职投入、直接加入团队等是用户要验证的决定，不能写成最小实验。
+plan 是整份行动协议的数值来源。只填写一个实验，不要在不同字段里出现互相冲突的人数、期限或阈值。
 输出必须且只能是一个完整 JSON 对象，不要 markdown，不要多余解释，不要重复闭合最外层花括号：
 {
   "verdict": "短而明确的裁决标题；二选一应指出当前优先验证哪个选项，事前验尸应指出首要死因",
   "summary": "80 字以内，概括哪些证据支持、哪些证据仍缺失",
   "deathCause": "最可能导致决定失败或后悔的根因，不堆砌多个名词",
-  "action": "7 天内可完成的一个最小真实验证动作，要有对象、数量和方式；适合个人执行，优先 3–20 个真实对象或小额流量，不要默认要求 1000 人等大样本",
-  "successMetric": "可观察、可记录的通过阈值，不能使用‘感觉不错’；阈值是本次团队约定的止损线，不得冒充行业基准",
-  "stopCondition": "明确的停止或转向条件，并结合用户底线",
-  "reviewDate": "14 天后复盘",
-  "conditions": ["3 条执行验证时必须遵守的条件"],
-  "experimentSteps": [
-    {"title": "步骤名", "detail": "具体怎么做", "metric": "本步留下什么证据"},
-    {"title": "步骤名", "detail": "具体怎么做", "metric": "本步留下什么证据"},
-    {"title": "步骤名", "detail": "具体怎么做", "metric": "本步留下什么证据"}
+  "plan": {
+    "days": "整数，1–7；检验动作能持续几天",
+    "sampleSize": "整数，2–20；总共准备核对多少个对象",
+    "unit": "对象的单位，例如「位目标用户」「位经历者」",
+    "channel": "接触渠道，例如「一对一微信访谈」「Reddit 私信」",
+    "target": "对象筛选条件，必须具体，不要只写「用户」",
+    "task": "在接触中具体做什么，例如展示原型、询问真实付费意愿",
+    "passCount": "整数，小于等于 sampleSize；达到多少个有效对象才算通过",
+    "passSignal": "什么可观察行为算有效，例如支付定金、提交预约、给出可核对承诺",
+    "stopCount": "整数，小于 passCount；少于多少有效对象必须暂停",
+    "stopRule": "暂停后做什么，例如停止加码、保留学业或转向低成本验证"
+  },
+  "branches": {
+    "ifPass": "达到通过线后做什么，必须保持下一步可撤回",
+    "ifMixed": "落在中间区间时做什么，不要直接重注",
+    "ifFail": "低于停止线时做什么，必须具体"
+  },
+  "dissent": "一条少数意见：说明本裁决最可能在哪种情况下失效",
+  "evidences": [
+    {"claim": "本裁决的一条关键结论（根因 / 通过指标 / 少数意见等）", "quote": "支撑该结论的证词逐字原文", "witnessIndex": 0}
   ],
-  "dissent": "一条少数意见：说明本裁决最可能在哪种情况下失效"
-}`
+  "comparison": []
+}
+证据可追溯要求（evidences）：最多 4 条，只列真正影响结论的证据；quote 必须逐字来自对应证人的证词，优先从「已核验的逐字证据」中选取，找不到支撑原文的结论不要硬配证据；witnessIndex 从 0 开始，对应证词库顺序。`
 
+    const verifiedEvidence = messages
+      .filter((message: { evidenceQuote?: string }) => typeof message.evidenceQuote === "string" && message.evidenceQuote.trim())
+      .map((message: { who?: string; evidenceQuote?: string }) => `${message.who || "证人"}：「${String(message.evidenceQuote).trim()}」`)
+      .join("\n")
+    const compareInstruction = caseFile.mode === "compare" ? `
+
+【二选一同尺比较要求】comparison 输出恰好 5 项，维度固定为：${COMPARE_DIMENSIONS.join("、")}。每项结构：
+{"dimension": "维度名", "aScore": 0到5的整数或null, "aBasis": "A 的评分依据，50 字以内", "bScore": 0到5的整数或null, "bBasis": "B 的评分依据，50 字以内"}
+同一维度 A、B 必须使用同一 0–5 量表（0=完全不符合，5=非常符合用户目标）；没有证据支撑的维度，分数填 null，依据写「证据不足，需核对」，禁止编造分数。` : ""
     const userPrompt = `【审理模式】${caseFile.mode || "single"}
 【决定】${caseFile.decision || "未提供"}
 【成立理由或最担心的失败】${caseFile.reason || "未提供"}
 【底线】${caseFile.constraint || "未提供"}
+【本轮唯一核心未知】${caseFile.coreUnknown || "未提供"}
 【A / B 选项】${Array.isArray(caseFile.options) ? caseFile.options.join(" / ") : "无"}
 【看山笔记】${insights.map((item, index) => `${index + 1}. ${item.text || ""}`).join("\n")}
-【证词库】${witnesses.map((witness: { name?: string; tag?: string; quote?: string }) => `${witness.name || "证人"}（${witness.tag || "作者"}）：${witness.quote || ""}`).join("\n")}
-【对质记录】${messages.map((message: { role?: string; who?: string; text?: string }) => `${message.who || message.role}: ${message.text || ""}`).join("\n")}`
+其中标为“看山研判”的内容是主持人推理，不是知乎证词，不得当作原作者事实引用。
+【证词库】${witnesses.map((witness, index) => `${index} 号证人 ${witness.name || "证人"}（${witness.tag || "作者"}${witness.isDemo ? "，演示角色" : "，真实知乎回答"}）：${witness.quote || ""}`).join("\n")}
+【已核验的逐字证据】${verifiedEvidence || "无"}
+【对质记录】${messages.map((message: { role?: string; who?: string; text?: string }) => `${message.who || message.role}: ${message.text || ""}`).join("\n")}${compareInstruction}`
 
-    const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.ZHIPU_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "glm-4-flash",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        temperature: 0.25,
-        max_tokens: 1800,
-        response_format: { type: "json_object" },
-      }),
-      signal: AbortSignal.timeout(40000),
+    const generated = await callChatJson({
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      temperature: 0.25,
+      maxTokens: 1800,
+      timeoutMs: 40000,
     })
-    if (!response.ok) return Response.json(fallback)
+    if (!generated) {
+      return Response.json({ ...fallback, evidences: fallbackEvidence, coreUnknown: fallbackCoreUnknown, branches: fallbackBranches })
+    }
 
-    const data = await response.json()
+    const data = generated.data
     const raw = String(data.choices?.[0]?.message?.content || "").replace(/```json|```/g, "").trim()
     if (!raw) {
-      return Response.json({ ...fallback, warning: "模型本次未返回裁决内容，已使用本案专属行动模板。" })
+      return Response.json({
+        ...fallback,
+        evidences: fallbackEvidence,
+        coreUnknown: fallbackCoreUnknown,
+        branches: fallbackBranches,
+        warning: "模型本次未返回裁决内容，已使用本案专属行动模板。",
+      })
     }
     let parsed: JsonObject
     try {
       parsed = parseJsonObject(raw)
     } catch (error) {
       console.warn("[verdict] JSON parse failed:", error instanceof Error ? error.message : String(error))
-      return Response.json({ ...fallback, warning: "模型裁决未通过 JSON 格式校验，已使用本案专属行动模板。" })
+      return Response.json({
+        ...fallback,
+        evidences: fallbackEvidence,
+        coreUnknown: fallbackCoreUnknown,
+        branches: fallbackBranches,
+        warning: "模型裁决未通过 JSON 格式校验，已使用本案专属行动模板。",
+      })
     }
-    const rawAction = toText(parsed.action)
-    const oversizedSample = rawAction.match(/(\d{3,})\s*(位|名|个|人|用户|访客)/)
-    const modelAction = oversizedSample
-      ? rawAction.replace(oversizedSample[0], `20 ${oversizedSample[2]}`)
-      : rawAction
-    const modelMetric = toText(parsed.successMetric)
-    const parsedConditions = Array.isArray(parsed.conditions) ? parsed.conditions.map(toText).filter((item) => item.length > 5).slice(0, 3) : []
-    const parsedSteps: ExperimentStep[] = Array.isArray(parsed.experimentSteps) ? parsed.experimentSteps.slice(0, 3).map((item: unknown) => {
-      const step = item && typeof item === "object" ? item as Record<string, unknown> : {}
-      return { title: toText(step.title), detail: toText(step.detail), metric: toText(step.metric) }
-    }) : []
-    const placeholders = ["步骤名", "具体怎么做", "本步留下什么证据"]
-    const irreversibleStep = parsedSteps.some((step) => /加入(初创)?团队|开始实际工作|办理辞职|提交辞呈|办理休学|全职投入|投入全部(积蓄|存款|资金)/.test(`${step.title}${step.detail}`))
-    const validSteps = !irreversibleStep && parsedSteps.length === 3 && parsedSteps.every((step) =>
-      step.title.length > 1 && step.detail.length > 8 && step.metric.length > 4 &&
-      !placeholders.includes(step.title) && !placeholders.includes(step.detail) && !placeholders.includes(step.metric)
+    const rawPlan = parsed.plan && typeof parsed.plan === "object"
+      ? parsed.plan as Record<string, unknown>
+      : {}
+    const planDays = Number(rawPlan.days)
+    const planSampleSize = Number(rawPlan.sampleSize)
+    const planPassCount = Number(rawPlan.passCount)
+    const planStopCount = Number(rawPlan.stopCount)
+    const planText = {
+      unit: toText(rawPlan.unit),
+      channel: toText(rawPlan.channel),
+      target: toText(rawPlan.target),
+      task: toText(rawPlan.task),
+      passSignal: toText(rawPlan.passSignal),
+      stopRule: toText(rawPlan.stopRule),
+    }
+    const irreversiblePlan = /加入(初创)?团队|开始实际工作|办理辞职|提交辞呈|办理休学|全职投入|投入全部(积蓄|存款|资金)/.test(
+      `${planText.target}${planText.task}${planText.stopRule}`,
     )
-    const validAction = modelAction.length > 20 && /\d+\s*(天|位|名|个|次|页|条|元|%|小时|周)/.test(modelAction)
-    const validMetric = modelMetric.length > 8 && /\d/.test(modelMetric)
+    const planValid =
+      Number.isInteger(planDays) && planDays >= 1 && planDays <= 7 &&
+      Number.isInteger(planSampleSize) && planSampleSize >= 2 && planSampleSize <= 20 &&
+      Number.isInteger(planPassCount) && planPassCount >= 1 && planPassCount <= planSampleSize &&
+      Number.isInteger(planStopCount) && planStopCount >= 1 && planStopCount < planPassCount &&
+      Object.values(planText).every((item) => item.length >= 2 && item.length <= 80) &&
+      !irreversiblePlan
+    const safePlan: ExperimentPlan | null = planValid ? {
+      days: planDays,
+      sampleSize: planSampleSize,
+      ...planText,
+      passCount: planPassCount,
+      stopCount: planStopCount,
+    } : null
+    // 人数、期限和阈值只从同一份 plan 生成，避免不同字段各自回退后拼成三个实验。
+    const coherentAction = safePlan
+      ? `用 ${safePlan.days} 天，通过${safePlan.channel}接触 ${safePlan.sampleSize} ${safePlan.unit}（${safePlan.target}），完成「${safePlan.task}」。`
+      : fallback.action
+    const coherentMetric = safePlan
+      ? `在 ${safePlan.sampleSize} ${safePlan.unit}中，至少有 ${safePlan.passCount} 个对象满足「${safePlan.passSignal}」。`
+      : fallback.successMetric
+    const coherentStop = safePlan
+      ? `${safePlan.days} 天内，若满足有效信号的对象少于 ${safePlan.stopCount} ${safePlan.unit}，就${safePlan.stopRule}。`
+      : fallback.stopCondition
+    const coherentSteps: ExperimentStep[] = safePlan ? [
+      {
+        title: "锁定同口径样本",
+        detail: `把「${safePlan.target}」写成可筛选名单，所有对象使用同一套问题和同一份记录模板。`,
+        metric: `${safePlan.sampleSize} 个候选对象与 1 张统一记录表`,
+      },
+      {
+        title: `在 ${safePlan.days} 天内完成接触`,
+        detail: `通过${safePlan.channel}完成「${safePlan.task}」，不把口头鼓励当作有效信号。`,
+        metric: `${safePlan.sampleSize} 份包含对象、时间和原始反馈的记录`,
+      },
+      {
+        title: "按同一阈值做决定",
+        detail: `有效信号达到 ${safePlan.passCount} 项才追加投入；少于 ${safePlan.stopCount} 项就${safePlan.stopRule}。`,
+        metric: `一张 ${safePlan.passCount}/${safePlan.sampleSize} 的判定表和下一步决定`,
+      },
+    ] : fallback.experimentSteps
+    const coherentConditions = safePlan ? [
+      `只使用符合「${safePlan.target}」的对象，不用身边人的鼓励替代真实行为。`,
+      `每位对象都保留原始记录：谁、何时、做了什么，以及是否出现「${safePlan.passSignal}」。`,
+      `达到 ${safePlan.passCount} 项有效信号才追加投入；少于 ${safePlan.stopCount} 项立即执行停止线。`,
+    ] : fallback.conditions
+    const defaultBranches = buildDecisionBranches(caseFile, safePlan)
+    const rawBranches = parsed.branches && typeof parsed.branches === "object"
+      ? parsed.branches as Record<string, unknown>
+      : {}
+    const parsedBranches = {
+      ifPass: toText(rawBranches.ifPass),
+      ifMixed: toText(rawBranches.ifMixed),
+      ifFail: toText(rawBranches.ifFail),
+    }
+    const unsafeBranch = /辞职|休学|全职|加入(初创)?团队|全部(积蓄|存款|资金)/.test(Object.values(parsedBranches).join(" "))
+    const branches: DecisionBranches = !unsafeBranch && Object.values(parsedBranches).every((item) => item.length >= 8)
+      ? parsedBranches
+      : defaultBranches
+    // ===== 证据依据：模型给出的引用必须逐字存在于对应证人的原文，否则丢弃该条 =====
+    const rawEvidences = Array.isArray(parsed.evidences) ? parsed.evidences.slice(0, 4) : []
+    const evidences: EvidenceItem[] = []
+    for (const item of rawEvidences) {
+      const entry = item && typeof item === "object" ? item as Record<string, unknown> : {}
+      const quote = toText(entry.quote).trim()
+      const witnessIndex = Number(entry.witnessIndex)
+      const witness = Number.isInteger(witnessIndex) ? witnesses[witnessIndex] : undefined
+      if (!witness || normalizeText(quote).length < 8) continue
+      const source = witness.content || witness.quote || ""
+      if (!normalizeText(source).includes(normalizeText(quote))) continue
+      evidences.push({
+        claim: toText(entry.claim) || "裁决依据",
+        quote,
+        witness: `${witness.name || "证人"} · ${witness.tag || "作者"}`,
+        sourceUrl: witness.sourceUrl,
+        isDemo: witness.isDemo,
+      })
+    }
+    // ===== 二选一同尺比较：维度固定、分数限定 0–5，无证据必须为 null =====
+    const parseScore = (value: unknown): number | null => {
+      const score = Number(value)
+      return Number.isFinite(score) && score >= 0 && score <= 5 ? Math.round(score) : null
+    }
+    const rawComparison = Array.isArray(parsed.comparison) ? parsed.comparison : []
+    const comparison: ComparisonRow[] = rawComparison.slice(0, 5).map((item: unknown) => {
+      const row = item && typeof item === "object" ? item as Record<string, unknown> : {}
+      return {
+        dimension: toText(row.dimension),
+        aScore: parseScore(row.aScore),
+        aBasis: toText(row.aBasis),
+        bScore: parseScore(row.bScore),
+        bBasis: toText(row.bBasis),
+      }
+    }).filter((row) => row.dimension.length > 1 && (row.aBasis || row.bBasis))
     return Response.json({
       verdict: toText(parsed.verdict) || fallback.verdict,
       summary: toText(parsed.summary) || fallback.summary,
       deathCause: toText(parsed.deathCause) || fallback.deathCause,
-      action: validAction ? modelAction : fallback.action,
-      successMetric: validMetric ? modelMetric : fallback.successMetric,
-      stopCondition: toText(parsed.stopCondition) || fallback.stopCondition,
+      action: coherentAction,
+      successMetric: coherentMetric,
+      stopCondition: coherentStop,
       reviewDate: fallback.reviewDate,
-      conditions: parsedConditions.length === 3 ? parsedConditions : fallback.conditions,
-      experimentSteps: validSteps ? parsedSteps : fallback.experimentSteps,
+      conditions: coherentConditions,
+      experimentSteps: coherentSteps,
       dissent: toText(parsed.dissent) || fallback.dissent,
+      coreUnknown: caseFile.coreUnknown || `「${caseFile.reason || "当前判断"}」是否真的会转化为可观察行动？`,
+      branches,
+      evidences: evidences.length ? evidences : fallbackEvidence,
+      comparison: caseFile.mode === "compare" ? (comparison.length >= 3 ? comparison : fallbackComparison()) : undefined,
     })
   } catch {
-    return Response.json({ ...fallbackVerdict(caseFile, insights), warning: "裁决服务暂时异常，已保留完整行动模板。" })
+    return Response.json({
+      ...fallbackVerdict(caseFile, insights),
+      coreUnknown: caseFile.coreUnknown || `「${caseFile.reason || "当前判断"}」是否真的会转化为可观察行动？`,
+      branches: buildDecisionBranches(caseFile),
+      warning: "裁决服务暂时异常，已保留完整行动模板。",
+    })
   }
 }

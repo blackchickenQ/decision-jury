@@ -1,3 +1,5 @@
+import { callChatJson } from "../llm"
+
 type Witness = {
   name?: string
   tag?: string
@@ -6,7 +8,7 @@ type Witness = {
   title?: string
   isDemo?: boolean
 }
-type HistoryMessage = { role: string; who?: string; text: string }
+type HistoryMessage = { role: string; who?: string; text: string; evidenceQuote?: string }
 
 type DebateResult = {
   reply: string
@@ -56,11 +58,12 @@ function parseJsonObject(rawContent: string): Record<string, unknown> {
 }
 
 function fallbackAnswer(witness: Witness, userMessage: string, warning?: string): DebateResult {
-  const evidence = (witness.content || witness.quote || "暂无可用证词").slice(0, 240)
+  const evidence = (witness.content || witness.quote || "暂无可用证词").slice(0, 120)
   return {
-    reply: `我先把能确认的内容与推测分开。现有材料是：“${evidence}”\n\n针对「${userMessage}」，它能提供方向，但不能替代你的事实核对。请继续追问适用条件，或换一位证人交叉验证。`,
-    takeaway: "把这段内容当作待核对的线索，而不是已经成立的结论；关键假设仍需真实行动验证。",
+    reply: `【我的经历】「${evidence}」\n【基于这段经历的推断】如果这段经历有参考，那么它只能提供一条核对线索。\n【这个推断不适用的情况】原帖没有说明，不能替代「${userMessage}」的真实行动验证。`,
+    takeaway: "这位证人认为：这段经历只能作为待验证线索，不能直接套用到用户身上。",
     coverage: "partial",
+    evidenceQuote: evidence,
     warning,
   }
 }
@@ -82,27 +85,17 @@ async function judgeRelevance(witness: Witness, userMessage: string): Promise<bo
 
 只输出 JSON，不要 markdown：
 {"covered": true 或 false, "reason": "证词中最贴近问题的一句逐字原文；若无关则写「证词未涉及该主题」"}`
-    const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.ZHIPU_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "glm-4-flash",
-        messages: [
-          { role: "system", content: judgeSystem },
-          { role: "user", content: `【完整证词】${witness.content || witness.quote}\n【用户问题】${userMessage}` },
-        ],
-        temperature: 0,
-        max_tokens: 160,
-        response_format: { type: "json_object" },
-      }),
-      signal: AbortSignal.timeout(15000),
+    const result = await callChatJson({
+      messages: [
+        { role: "system", content: judgeSystem },
+        { role: "user", content: `【完整证词】${witness.content || witness.quote}\n【用户问题】${userMessage}` },
+      ],
+      temperature: 0,
+      maxTokens: 160,
+      timeoutMs: 15000,
     })
-    if (!response.ok) return null
-    const data = await response.json()
-    const parsed = parseJsonObject(String(data.choices?.[0]?.message?.content || ""))
+    if (!result) return null
+    const parsed = parseJsonObject(String(result.data.choices?.[0]?.message?.content || ""))
     if (parsed.covered === false || parsed.covered === "false") return false
     if (parsed.covered === true || parsed.covered === "true") return true
     return null
@@ -118,7 +111,7 @@ export async function POST(req: Request) {
     const userMessage = String(body.userMessage || "").trim()
     const caseFile = body.caseFile || {}
     const strategy = String(body.strategy || "证据追问")
-    const history: HistoryMessage[] = Array.isArray(body.history) ? body.history.slice(-6) : []
+    const history: HistoryMessage[] = Array.isArray(body.history) ? body.history.slice(-12) : []
 
     if (!witness?.quote || !userMessage) {
       return Response.json({ error: "参数缺失", detail: "需要证词和问题才能开始对质" }, { status: 400 })
@@ -128,69 +121,71 @@ export async function POST(req: Request) {
     }
 
     const systemPrompt = `你是决策陪审团中的一名证人，正在帮助用户审清一个真实决定。
-你的职责不是机械地说“不知道”，也不是替用户做决定，而是把证词变成有用的证据。
+你的职责不是写一篇分析，而是从证词中抽出一小块可核对的事实，并说明它对当前决定意味着什么。
 
 必须先做相关性判定，再写回答：
 - 第一步：先给 relevance 打分（0=证词完全没提到这个问题的核心概念；1=勉强沾边；2=部分相关；3=直接覆盖）。
-- 第二步：在证词里找一句能直接支撑本问题回答的原文。找不到，就把 coverage 设为 "none"，evidenceQuote 留空，reply 只写一句“证词未覆盖这个问题”，不给任何启发、建议或行动步骤。
-- 第三步：找到了，把这句原文逐字写进 evidenceQuote，再基于它回答。relevance 为 0 时，coverage 必须为 "none"，reply 只写一句缺失说明，禁止任何启发、建议或行动。
+- 第二步：在证词里找一句能直接支撑本问题回答的原文。找不到，就把 coverage 设为 "none"，其余内容字段留空。
+- 第三步：找到了，把这句原文逐字写进 evidenceQuote，再基于它回答。relevance 为 0 时，coverage 必须为 "none"。
 
 必须遵守：
-1. 【经历事实】只能来自给定证词，不得补充数字、人物、事件或心理活动。
-2. 【对本案的启发】允许进行谨慎推理，但必须使用“如果……那么……”或“这可能意味着……”明确标记为推理。
-3. 用户问的是应用方法时，可以基于证词给出低成本核对思路，不得假装这是原作者说过的话。
-4. 不要把用户提供的决定、理由或底线误写成证人的亲身经历。
-5. 仅当 coverage 不为 none 且本轮策略是“行动追问”时，才给出包含对象、数量、期限和观察指标的一步动作；禁止只说“做市场调研”“收集数据”“找用户聊聊”而不给执行规格。
-6. reply 的“证词能确认”部分必须写出 evidenceQuote 的原文，不能留空或只写标题。
-7. coverage 为 none 时，禁止输出任何行动、数量或执行规格。
-8. 回应控制在 240 字以内，语气温和、直接，不端着，不喊口号。
+1. evidenceQuote 是原帖事实，只能逐字复制证词；meaning 是对本案的直接解释，必须明确是推理。
+2. meaning 是“基于这段经历的推断”，不是新事实。最多 45 字，只讲一个影响，不要扩展成行业报告。
+3. boundary 最多 40 字，必须说明什么情况下这条事实不适用；证词没写清时写“原帖未说明适用边界”。
+4. 用户问的是应用方法时，可以基于证词给出低成本核对思路，不得假装这是原作者说过的话。
+5. 不要把用户提供的决定、理由或底线误写成证人的亲身经历。
+6. action 仅在本轮策略是“行动追问”时填写，最多 60 字，必须包含对象、数量、期限、渠道和可观察信号；其他策略一律留空字符串。
+7. coverage 为 none 时，所有解释和行动字段留空。
+8. 语气像一个见过事的人当面说话，不端着，不喊口号，不写“你应该”。
+9. 【身份真实】禁止虚构职业、年龄、性别、地域等证词中没有的身份细节。演示角色不得假装是真实知乎用户。
+10. 【避免复读】优先引用此前没有用过的原文，只回答本轮真正新增的疑点。
+11. 禁止套话：“建议您”“你需要”“你应该”“请继续追问”“它能提供方向但不能替代”。
+12. takeaway 必须以“这位证人认为：”开头，是本轮推断的浓缩，不能照抄证词原文。
 
 只输出 JSON，不要使用 markdown：
 {
   "relevance": "0-3 的整数：0=证词完全没提到这个问题的核心概念；1=勉强沾边；2=部分相关；3=直接覆盖",
   "coverage": "direct（证词直接覆盖）/ partial（只能部分启发）/ none（证词中找不到能回答该问题的经历事实）",
   "evidenceQuote": "逐字引用证词中支撑本回答的原句；none 时留空字符串",
-  "reply": "给用户的完整回应，可用换行分为“证词能确认”和“对你的启发”两部分；none 时只写一句缺失说明",
-  "takeaway": "刘看山可记入案卷的一句话，说明这条回应改变了什么判断，50 字以内；none 时留空字符串"
+  "meaning": "这句话对当前决定的直接含义，最多 45 字；none 时留空",
+  "boundary": "什么情况下这条事实不适用，最多 40 字；none 时留空",
+  "action": "仅行动追问时填写的一步动作，最多 60 字；其他情况留空",
+  "takeaway": "以“这位证人认为：”开头，浓缩本轮推断，50 字以内；none 时留空字符串"
 }`
 
+    const usedQuotes = history
+      .map((item) => item.evidenceQuote?.trim())
+      .filter((item): item is string => Boolean(item))
     const userPrompt = `【本案决定】${caseFile.decision || "未提供"}
 【用户最依赖的理由】${caseFile.reason || "未提供"}
 【用户底线】${caseFile.constraint || "未提供"}
+【本轮唯一核心未知】${caseFile.coreUnknown || "未提供"}
 【备选选项】${Array.isArray(caseFile.options) ? caseFile.options.join(" / ") : "无"}
 【本轮策略】${strategy}
 【证人身份】${witness.name || "证人"}，${witness.tag || "知乎作者"}
 【证词标题】${witness.title || "知乎回答"}
 【完整证词】${witness.content || witness.quote}
+【已引用原文｜优先换新证据，避免复读】${usedQuotes.length ? usedQuotes.map((item) => `「${item}」`).join("\n") : "无"}
 【最近对质】${history.map((item) => `${item.who || item.role}: ${item.text}`).join("\n")}
 【用户本轮问题】${userMessage}
-【行动追问的额外输出要求】如果本轮策略是行动追问，reply 必须包含“在 7 天内，通过哪个渠道，接触多少位什么对象，完成什么动作，记录哪一项行为指标”。不要只列调研、制作、分析等抽象步骤。`
+【行动追问的额外输出要求】如果本轮策略是行动追问，action 必须包含“7 天内、哪个渠道、多少位什么对象、完成什么动作、记录什么行为指标”。不要只写“做调研”“找用户聊聊”。`
 
     // 相关性审查与正式生成并发发起，避免串行增加等待
     const relevancePromise = judgeRelevance(witness, userMessage)
-    const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.ZHIPU_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "glm-4-flash",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        temperature: 0.35,
-        max_tokens: 650,
-        response_format: { type: "json_object" },
-      }),
-      signal: AbortSignal.timeout(30000),
+    const generated = await callChatJson({
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      temperature: 0.35,
+      maxTokens: 480,
+      timeoutMs: 30000,
     })
-    if (!response.ok) {
+    if (!generated) {
       return Response.json(fallbackAnswer(witness, userMessage, "模型审理暂时不可用，本轮已降级为证词整理，不会新增经历事实。"))
     }
 
-    const data = await response.json()
+    const data = generated.data
     // ===== P0-2：独立相关性审查判定无关，直接判未覆盖，不给模型凑答案的机会 =====
     const covered = await relevancePromise
     if (covered === false) {
@@ -205,7 +200,6 @@ export async function POST(req: Request) {
       if (Number.isFinite(relevance) && relevance === 0) {
         return Response.json({ reply: NO_COVERAGE_REPLY, takeaway: "", coverage: "none" })
       }
-      let reply = toText(parsed.reply) || raw
       // ===== P0-1：证据引用校验，禁止伪装引用 =====
       const quoteRaw = toText(parsed.evidenceQuote).trim()
       const sourceRaw = toText(witness.content || witness.quote)
@@ -223,32 +217,31 @@ export async function POST(req: Request) {
             warning: "这位证人的证词缺少可逐字引用的原文，本轮未纳入案卷。",
           })
         }
-        // 把逐字原文强制写进 reply 的「证词能确认」段，前端展示的就是可核对的原文
-        reply = reply.replace(/^(【?证词能确认】?)[：:]?[^\n]*/m, `$1「${quoteRaw}」`)
       }
-      // 模型偶会空着「证词能确认」段却硬凑一段通用建议，这种情况按未覆盖处理，不强行入卷
-      const emptyConfirmation = /证词能确认[：:]?\s*(?:对你的启发|【执行规格】|$)/m.test(reply)
-      const selfReportedNone = /证词(未覆盖|中?没有|里?没有|不涉及)|没有相关经历|找不到能回答|未覆盖这个问题/.test(reply.slice(0, 40))
-      if (coverage === "none" || emptyConfirmation || selfReportedNone) {
+      const meaning = toText(parsed.meaning).trim().slice(0, 100)
+      const boundary = toText(parsed.boundary).trim().slice(0, 90) || "原帖未说明适用边界。"
+      const selfReportedNone = /证词(未覆盖|中?没有|里?没有|不涉及)|没有相关经历|找不到能回答|未覆盖这个问题/.test(meaning)
+      if (coverage === "none" || !meaning || selfReportedNone) {
         return Response.json({ reply: NO_COVERAGE_REPLY, takeaway: "", coverage: "none" })
       }
-      // ===== P1-2：非行动追问策略不应给执行规格 =====
-      if (strategy !== "行动追问") {
-        reply = reply.replace(/在\s*\d+\s*天内[^\n。]*?(?:记录|指标)[^\n。]*[。]?/g, "")
-      }
-      // ===== P1-1：大样本压制处理所有匹配 =====
+      let action = strategy === "行动追问" ? toText(parsed.action).trim().slice(0, 140) : ""
       if (strategy === "行动追问") {
-        reply = reply.replace(/(\d{2,})\s*(位|名|个|人)/g, (match, num, unit) =>
+        action = action.replace(/(\d{2,})\s*(位|名|个|人)/g, (match, num, unit) =>
           Number(num) > 20 ? `5-10 ${unit}` : match
         )
       }
-      const hasExecutionSpec = /\d+\s*(天|位|名|个|次|页|条|元|%|小时|周)/.test(reply)
+      const hasExecutionSpec = /\d+\s*(天|位|名|个|次|页|条|元|%|小时|周)/.test(action)
       if (strategy === "行动追问" && !hasExecutionSpec) {
-        reply += "\n\n【执行规格】把动作限定为 7 天、1 个渠道、5 位直接相关对象；提前写下 1 项可观察行为指标，只记录实际选择、试用、付费或一手证明，不把口头称赞算作通过。"
+        action = "7 天内通过 1 个渠道联系 5 位直接相关对象，只记录实际选择、试用、付费或一手证明，不把口头称赞算作通过。"
       }
+      const rawTakeaway = toText(parsed.takeaway).trim()
+      const takeaway = rawTakeaway
+        ? (rawTakeaway.startsWith("这位证人认为：") ? rawTakeaway : `这位证人认为：${rawTakeaway}`).slice(0, 80)
+        : "这位证人认为：这段经历只适用于部分情况，仍需核对用户的具体条件。"
+      const reply = `【我的经历】「${quoteRaw}」\n【基于这段经历的推断】${meaning}\n【这个推断不适用的情况】${boundary}${action ? `\n【本轮行动】${action}` : ""}`
       return Response.json({
         reply,
-        takeaway: toText(parsed.takeaway) || "这段经历提供了一个待验证的判断，仍需核对它是否适用于你。",
+        takeaway,
         coverage,
         evidenceQuote: quoteRaw,
       })
