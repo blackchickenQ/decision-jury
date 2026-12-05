@@ -5,7 +5,9 @@
 
 ## 公网 Demo
 
-**http://www.decision-jury-csai.abrdns.com**
+**https://www.decision-jury-csai.abrdns.com/start**
+
+站点已开启强制 HTTPS，建议使用 `https` 并直接访问 `/start`。
 
 打开后可以选择「开始陪审」填写自己的决定，或点「先跳过 · 直接体验演示案件」快速走完庭审。
 
