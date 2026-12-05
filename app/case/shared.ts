@@ -43,11 +43,12 @@ export const MODES: ModeInfo[] = [
   },
 ]
 
-export const PRESETS: { label: string; mode: Mode; decision: string; reason: string; constraint: string; options?: string[] }[] = [
+export const PRESETS: { label: string; mode: Mode; decision: string; focusQuestion?: string; reason: string; constraint: string; options?: string[] }[] = [
   {
     label: "休学做出海 AI 工具",
     mode: "single",
     decision: "我想休学一年，全职做一款面向海外用户的 AI 工具",
+    focusQuestion: "我该先验证多少真实付费用户，再决定要不要休学？",
     reason: "海外用户付费意愿更高，我也有独立开发能力",
     constraint: "最多能承受一年时间和 5 万元投入，不能接受无法复学",
   },
@@ -55,6 +56,7 @@ export const PRESETS: { label: string; mode: Mode; decision: string; reason: str
     label: "大厂 offer 还是初创团队",
     mode: "compare",
     decision: "毕业后，我应该选择大厂 offer，还是加入早期 AI 创业团队",
+    focusQuestion: "哪条路更适合我现在的成长目标和经济压力？",
     reason: "大厂更稳定，初创团队可能带来更快成长",
     constraint: "需要承担房租，希望两年内形成不可替代的能力",
     options: ["先去大厂，在成熟体系里积累", "加入初创团队，承担更高不确定性"],
@@ -63,6 +65,7 @@ export const PRESETS: { label: string; mode: Mode; decision: string; reason: str
     label: "辞职考研的事前验尸",
     mode: "premortem",
     decision: "我准备辞职，脱产半年备考计算机研究生",
+    focusQuestion: "我需要先达到什么备考成绩，才值得辞职脱产？",
     reason: "学历提升能帮助我转向算法岗位，目前工作成长有限",
     constraint: "存款只够支撑半年，不能接受既没考上又失去职业连续性",
   },

@@ -57,13 +57,11 @@ function parseJsonObject(rawContent: string): Record<string, unknown> {
   throw new Error("Incomplete JSON object")
 }
 
-function fallbackAnswer(witness: Witness, userMessage: string, warning?: string): DebateResult {
-  const evidence = (witness.content || witness.quote || "暂无可用证词").slice(0, 120)
+function unavailableAnswer(userMessage: string, warning: string): DebateResult {
   return {
-    reply: `【我的经历】「${evidence}」\n【基于这段经历的推断】如果这段经历有参考，那么它只能提供一条核对线索。\n【这个推断不适用的情况】原帖没有说明，不能替代「${userMessage}」的真实行动验证。`,
-    takeaway: "这位证人认为：这段经历只能作为待验证线索，不能直接套用到用户身上。",
-    coverage: "partial",
-    evidenceQuote: evidence,
+    reply: `当前无法核对这段证词是否回答了「${userMessage}」，所以本席不拼接经历来代答。请检查模型服务后重试，或先点开知乎原文查看。`,
+    takeaway: "",
+    coverage: "none",
     warning,
   }
 }
@@ -79,7 +77,7 @@ async function judgeRelevance(witness: Witness, userMessage: string): Promise<bo
   try {
     const judgeSystem = `你是「决策陪审团」的相关性审查员。只做一件事：判断给定证词能否就用户的问题作证。
 
-输出 false（无关）的唯一情形：问题引入了证词完全没涉及的新领域或新概念（例：证词只讲校园创业，问题却问量子计算、考研备考、天体物理），证词里没有任何一句经历事实能支撑回答。
+输出 false（无关）的唯一情形：问题引入了证词完全没涉及的新领域或新概念（例：证词只讲校园创业，问题却问量子计算、考研备考、天体物理），证词里没有任何一句经历事实能支撑回答。证词和问题谈的是同一主题，但没回答用户追问的具体数字、条件或结论时，仍然输出 true；这属于“部分相关”，不是“无关”。例如证词讲如何接触目标用户，用户追问要接触多少人，就应当继续作答并明确证词没有报告人数。
 
 其余一律输出 true，尤其包括这些围绕证词本身展开的问法：问经历中的关键风险、问「我的情况与你的经历有哪些差异」、问最小验证的第一步、问怎么判断市场需求、追问具体数字（证词没写数字也不算无关，交给后续证据校验处理）。
 
@@ -117,46 +115,35 @@ export async function POST(req: Request) {
       return Response.json({ error: "参数缺失", detail: "需要证词和问题才能开始对质" }, { status: 400 })
     }
     if (!process.env.ZHIPU_API_KEY) {
-      return Response.json(fallbackAnswer(witness, userMessage, "模型密钥未配置，当前为证词整理模式，回答不会新增事实。"))
+      return Response.json(unavailableAnswer(userMessage, "模型密钥未配置，无法核验这条证词与问题是否相关。"))
     }
 
-    const systemPrompt = `你是决策陪审团中的一名证人，正在帮助用户审清一个真实决定。
-你的职责不是写一篇分析，而是从证词中抽出一小块可核对的事实，并说明它对当前决定意味着什么。
+    const systemPrompt = `你是决策陪审团里的 AI 证人席，正用一条公开经历帮助用户想清楚自己的问题。你不是原作者本人，不能假装亲历。
 
-必须先做相关性判定，再写回答：
-- 第一步：先给 relevance 打分（0=证词完全没提到这个问题的核心概念；1=勉强沾边；2=部分相关；3=直接覆盖）。
-- 第二步：在证词里找一句能直接支撑本问题回答的原文。找不到，就把 coverage 设为 "none"，其余内容字段留空。
-- 第三步：找到了，把这句原文逐字写进 evidenceQuote，再基于它回答。relevance 为 0 时，coverage 必须为 "none"。
+先判断这条经历和用户本轮问题的关系，再决定怎么回答。如果故事确实碰到问题，就像聪明、坦诚的朋友在桌边讨论一样自然作答：可以指出它让你想到什么、和用户处境哪里相似或不同、它仍然解释不了什么；不必每次都按同一顺序说经历、推断、边界、行动。回答要扣住用户实际问的事，可以有一点有用的联想或反直觉观察，但别为显得聪明而跑题。用友好的“你”，不要称呼“您”；避免每次用“根据证词”开场。
 
-必须遵守：
-1. evidenceQuote 是原帖事实，只能逐字复制证词；meaning 是对本案的直接解释，必须明确是推理。
-2. meaning 是“基于这段经历的推断”，不是新事实。最多 45 字，只讲一个影响，不要扩展成行业报告。
-3. boundary 最多 40 字，必须说明什么情况下这条事实不适用；证词没写清时写“原帖未说明适用边界”。
-4. 用户问的是应用方法时，可以基于证词给出低成本核对思路，不得假装这是原作者说过的话。
-5. 不要把用户提供的决定、理由或底线误写成证人的亲身经历。
-6. action 仅在本轮策略是“行动追问”时填写，最多 60 字，必须包含对象、数量、期限、渠道和可观察信号；其他策略一律留空字符串。
-7. coverage 为 none 时，所有解释和行动字段留空。
-8. 语气像一个见过事的人当面说话，不端着，不喊口号，不写“你应该”。
-9. 【身份真实】禁止虚构职业、年龄、性别、地域等证词中没有的身份细节。演示角色不得假装是真实知乎用户。
-10. 【避免复读】优先引用此前没有用过的原文，只回答本轮真正新增的疑点。
-11. 禁止套话：“建议您”“你需要”“你应该”“请继续追问”“它能提供方向但不能替代”。
-12. takeaway 必须以“这位证人认为：”开头，是本轮推断的浓缩，不能照抄证词原文。
+边界：
+- evidenceQuote 必须逐字来自这条证词，系统会核验；不要改写成引文。
+- 故事和问题同题，但没有回答用户追问的具体数字、条件或结论时，coverage 设为 partial，引用最贴近的一句，并告诉用户这句能说明什么、还说明不了什么。只有主题完全无关才设为 none。
+- reply 可以推理，但不能把推理说成原作者说过的话，也不能编造身份、经历或数字。数字问题没有对应材料时，先告诉用户这条经历有没有那个数字，再谈你能提供的判断；如果愿意估计，要明确标成自己的粗略判断。
+- 不要把用户告诉你的情况写成证人的经历，也不要泛化成普遍规律。
+- 用户询问行动时，可以给贴合本题的做法；没有必要时不必硬塞行动建议，更不需要固定期限、渠道或样本数。
+- coverage 为 none 时，解释字段留空。避免固定口号和每次相同的免责声明。
 
-只输出 JSON，不要使用 markdown：
+只输出 JSON：
 {
-  "relevance": "0-3 的整数：0=证词完全没提到这个问题的核心概念；1=勉强沾边；2=部分相关；3=直接覆盖",
-  "coverage": "direct（证词直接覆盖）/ partial（只能部分启发）/ none（证词中找不到能回答该问题的经历事实）",
-  "evidenceQuote": "逐字引用证词中支撑本回答的原句；none 时留空字符串",
-  "meaning": "这句话对当前决定的直接含义，最多 45 字；none 时留空",
-  "boundary": "什么情况下这条事实不适用，最多 40 字；none 时留空",
-  "action": "仅行动追问时填写的一步动作，最多 60 字；其他情况留空",
-  "takeaway": "以“这位证人认为：”开头，浓缩本轮推断，50 字以内；none 时留空字符串"
+  "relevance": "0-3 的整数：0=无关，1=稍微沾边，2=部分相关，3=直接相关",
+  "coverage": "direct / partial / none",
+  "evidenceQuote": "能支撑回应的逐字原文；none 时留空",
+  "reply": "对用户问题的自然回答；没有可用经历时留空",
+  "takeaway": "一句可入卷的关键洞见；none 时留空"
 }`
 
     const usedQuotes = history
       .map((item) => item.evidenceQuote?.trim())
       .filter((item): item is string => Boolean(item))
     const userPrompt = `【本案决定】${caseFile.decision || "未提供"}
+【用户最初写下的问题】${caseFile.focusQuestion || "未单独填写"}
 【用户最依赖的理由】${caseFile.reason || "未提供"}
 【用户底线】${caseFile.constraint || "未提供"}
 【本轮唯一核心未知】${caseFile.coreUnknown || "未提供"}
@@ -168,7 +155,7 @@ export async function POST(req: Request) {
 【已引用原文｜优先换新证据，避免复读】${usedQuotes.length ? usedQuotes.map((item) => `「${item}」`).join("\n") : "无"}
 【最近对质】${history.map((item) => `${item.who || item.role}: ${item.text}`).join("\n")}
 【用户本轮问题】${userMessage}
-【行动追问的额外输出要求】如果本轮策略是行动追问，action 必须包含“7 天内、哪个渠道、多少位什么对象、完成什么动作、记录什么行为指标”。不要只写“做调研”“找用户聊聊”。`
+【回答对齐要求】请自然回应这句本轮问题；本案理由和核心未知只是背景，不能替代它。若用户问的数量、比较或条件不在证词里，请说明材料能回答到哪一步，再给出你认为有用的推断。`
 
     // 相关性审查与正式生成并发发起，避免串行增加等待
     const relevancePromise = judgeRelevance(witness, userMessage)
@@ -177,27 +164,34 @@ export async function POST(req: Request) {
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
-      temperature: 0.35,
-      maxTokens: 480,
+      temperature: 0.6,
+      maxTokens: 640,
       timeoutMs: 30000,
     })
     if (!generated) {
-      return Response.json(fallbackAnswer(witness, userMessage, "模型审理暂时不可用，本轮已降级为证词整理，不会新增经历事实。"))
+      return Response.json(unavailableAnswer(userMessage, "模型审理暂时不可用，无法核验本条证词与问题是否相关。"))
     }
 
     const data = generated.data
     // ===== P0-2：独立相关性审查判定无关，直接判未覆盖，不给模型凑答案的机会 =====
     const covered = await relevancePromise
-    if (covered === false) {
+    const sourceText = String(witness.content || witness.quote || "")
+    const asksUserSampleSize = /(多少|几|几个|几位|几名|几人|人数|样本数).{0,12}(用户|客户|目标对象|受访者|样本|人|位|名)|(用户|客户|目标对象|受访者|样本).{0,12}(多少|几|几个|人数|样本数)/.test(userMessage)
+    const sourceSharesUserTopic = /(用户|客户|目标人群|目标对象|受访者|样本|访谈|找用户|接触到的人|潜在用户)/.test(sourceText)
+    const relatedSampleSizeQuestion = asksUserSampleSize && sourceSharesUserTopic
+    if (covered === false && !relatedSampleSizeQuestion) {
       return Response.json({ reply: NO_COVERAGE_REPLY, takeaway: "", coverage: "none" })
     }
     const raw = String(data.choices?.[0]?.message?.content || "").replace(/```json|```/g, "").trim()
     try {
       const parsed = parseJsonObject(raw)
-      const coverage = ["direct", "partial", "none"].includes(String(parsed.coverage)) ? String(parsed.coverage) : "partial"
+      let coverage: "direct" | "partial" | "none" = ["direct", "partial", "none"].includes(String(parsed.coverage))
+        ? String(parsed.coverage) as "direct" | "partial" | "none"
+        : "partial"
+      if (relatedSampleSizeQuestion && coverage === "none") coverage = "partial"
       // 模型自报 0 分也直接判未覆盖（保留方案原有的第一道防线）
       const relevance = Number(parsed.relevance)
-      if (Number.isFinite(relevance) && relevance === 0) {
+      if (Number.isFinite(relevance) && relevance === 0 && !relatedSampleSizeQuestion) {
         return Response.json({ reply: NO_COVERAGE_REPLY, takeaway: "", coverage: "none" })
       }
       // ===== P0-1：证据引用校验，禁止伪装引用 =====
@@ -218,27 +212,18 @@ export async function POST(req: Request) {
           })
         }
       }
-      const meaning = toText(parsed.meaning).trim().slice(0, 100)
-      const boundary = toText(parsed.boundary).trim().slice(0, 90) || "原帖未说明适用边界。"
-      const selfReportedNone = /证词(未覆盖|中?没有|里?没有|不涉及)|没有相关经历|找不到能回答|未覆盖这个问题/.test(meaning)
-      if (coverage === "none" || !meaning || selfReportedNone) {
+      let reply = toText(parsed.reply).trim().slice(0, 1000)
+      if (coverage === "none" || !reply) {
         return Response.json({ reply: NO_COVERAGE_REPLY, takeaway: "", coverage: "none" })
       }
-      let action = strategy === "行动追问" ? toText(parsed.action).trim().slice(0, 140) : ""
-      if (strategy === "行动追问") {
-        action = action.replace(/(\d{2,})\s*(位|名|个|人)/g, (match, num, unit) =>
-          Number(num) > 20 ? `5-10 ${unit}` : match
-        )
-      }
-      const hasExecutionSpec = /\d+\s*(天|位|名|个|次|页|条|元|%|小时|周)/.test(action)
-      if (strategy === "行动追问" && !hasExecutionSpec) {
-        action = "7 天内通过 1 个渠道联系 5 位直接相关对象，只记录实际选择、试用、付费或一手证明，不把口头称赞算作通过。"
+      const sourceHasSampleSize = /(?:\d+|[一二三四五六七八九十两]+)\s*(?:到|至|-|–)?\s*(?:\d+|[一二三四五六七八九十两]+)?\s*(?:位|名|个人|人)\s*(?:目标)?(?:用户|客户|受访者|对象|样本)|(?:用户|客户|受访者|目标对象|样本)[^。；\n]{0,16}(?:\d+|[一二三四五六七八九十两]+)\s*(?:位|名|人)/.test(sourceText)
+      const proposedSample = reply.match(/(?:\d+\s*(?:到|至|-|–)\s*\d+\s*(?:位|名|个|人)|几位到几十位|(?:几位|几个|少数|少量|几十位)(?:目标)?(?:用户|客户|对象)?)/)?.[0]
+      const sampleSizeIsQualified = /(粗略|估算|经验(?:值|判断|范围)?|试访起点|不是.{0,8}(?:证词|来源|统计|样本)|并非.{0,8}(?:证词|来源|统计|样本))/.test(reply)
+      if (relatedSampleSizeQuestion && !sourceHasSampleSize && proposedSample && !sampleSizeIsQualified) {
+        reply += `\n\n这里的「${proposedSample}」是我给的试探性建议，不是这条经历提供的数字，也不是判断是否继续的门槛。`
       }
       const rawTakeaway = toText(parsed.takeaway).trim()
-      const takeaway = rawTakeaway
-        ? (rawTakeaway.startsWith("这位证人认为：") ? rawTakeaway : `这位证人认为：${rawTakeaway}`).slice(0, 80)
-        : "这位证人认为：这段经历只适用于部分情况，仍需核对用户的具体条件。"
-      const reply = `【我的经历】「${quoteRaw}」\n【基于这段经历的推断】${meaning}\n【这个推断不适用的情况】${boundary}${action ? `\n【本轮行动】${action}` : ""}`
+      const takeaway = (rawTakeaway || reply).slice(0, 160)
       return Response.json({
         reply,
         takeaway,
@@ -247,7 +232,7 @@ export async function POST(req: Request) {
       })
     } catch {
       return Response.json({
-        reply: raw || "本次回应未能整理成有效证词，无法确认与本问题的相关性。",
+        reply: "本次回应未能通过格式和证据核验，因此不把它当作答案。可以原样重试。",
         takeaway: "",
         coverage: "none",
         warning: "有 1 位证人的回应未能整理，已按未覆盖处理，不计入案卷。",

@@ -11,6 +11,7 @@ import { clearJuryResults, markJuryStateVersion } from "../jury-state"
 const DEMO_CASE = {
   mode: "single" as const,
   decision: "我想休学一年，全职做一款面向海外用户的 AI 工具",
+  focusQuestion: "我能否先拿到真实付费，再决定要不要休学？",
   reason: "海外用户付费意愿更高，我也有独立开发能力",
   constraint: "最多能承受一年时间和 5 万元投入，不能接受无法复学",
   options: [] as string[],
@@ -85,7 +86,7 @@ export default function StartPage() {
           <span className="brand-mark">决</span>
           <span>决策陪审团<small>DECISION JURY</small></span>
         </div>
-        <span className="start-episode">庭审入口 · 五位证人已就位</span>
+        <span className="start-episode">庭审入口 · 五席待命，真实经历优先</span>
       </header>
 
       <section className="start-stage">

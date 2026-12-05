@@ -8,11 +8,13 @@ import WitnessAvatar from "../witness-avatars"
 import WitnessSpotlight from "../witness-spotlight"
 import { ensureJuryStateVersion } from "../jury-state"
 import Onboarding from "../onboarding"
+import { motionDelay, motionScrollBehavior } from "../motion"
 
 type Mode = "single" | "compare" | "premortem"
 type CaseFile = {
   mode: Mode
   decision: string
+  focusQuestion?: string
   reason: string
   constraint: string
   options: string[]
@@ -31,6 +33,7 @@ type Witness = {
 type Message = {
   role: "user" | "witness" | "guide"
   text: string
+  focusQuestion?: boolean
   who?: string
   witnessIndex?: number
   note?: boolean
@@ -59,11 +62,7 @@ const OBJECTION_REASONS: { id: ObjectionReason; icon: string; label: string; hin
 type Insight = { text: string; witness: string; round: number; evidenceQuote?: string; kind?: "evidence" | "synthesis" }
 type Strategy = "证据追问" | "适用性异议" | "行动追问"
 type SynthesisData = {
-  stance: "支持" | "反对" | "先验证"
   answer: string
-  basis: string[]
-  uncertainty: string
-  followup: string
 }
 type Focus = { coreUnknown: string; why: string; ignore: string[] }
 type RoundEvidenceItem = {
@@ -98,8 +97,7 @@ const STRATEGIES: Strategy[] = ["证据追问", "适用性异议", "行动追问
 const EMPTY_CASE: CaseFile = { mode: "single", decision: "", reason: "", constraint: "", options: [] }
 const normalizeQuote = (text: string) =>
   text.replace(/[\s，。！？；：、""''（）()【】\[\]—\-…·,.!?;:]/g, "")
-const formatSynthesis = (synthesis: SynthesisData) =>
-  `【合议倾向】${synthesis.stance}\n【直接回答】${synthesis.answer}${synthesis.basis.length ? `\n【依据】${synthesis.basis.join("；")}` : ""}\n【可能错在】${synthesis.uncertainty}\n【下一步】${synthesis.followup}`
+const formatSynthesis = (synthesis: SynthesisData) => synthesis.answer.trim()
 
 function getHints(mode: Mode) {
   if (mode === "compare") {
@@ -231,7 +229,12 @@ function HearingPageContent() {
       const requestOptions = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: `${currentCase.decision} ${currentCase.reason}`.slice(0, 100), caseFile: currentCase }),
+        body: JSON.stringify({
+          query: currentCase.focusQuestion
+            ? `${currentCase.decision.slice(0, 50)} ${currentCase.focusQuestion.slice(0, 50)}`.trim().slice(0, 100)
+            : `${currentCase.decision} ${currentCase.reason}`.slice(0, 100),
+          caseFile: currentCase,
+        }),
       }
       const [searchResponse, focusResponse] = await Promise.all([
         fetch("/api/search", requestOptions),
@@ -252,7 +255,9 @@ function HearingPageContent() {
       setWarning([data.warning, focusData.warning].filter(Boolean).join(" "))
       setMessages([{
         role: "guide",
-        text: `这次只审一个问题：${resolvedFocus.coreUnknown} 建议先完成三个核心问题（找死因、拆边界、做实验）；提问不设上限，之后仍可继续追问，新证据会持续入卷。`,
+        text: currentCase.focusQuestion
+          ? `你写的问题会先原样交给全部证人：${currentCase.focusQuestion}。点击上方「直接问这个问题并查看 AI 回答」，刘看山会汇总证词；之后再追问适用边界和下一步行动。`
+          : `这次只审一个问题：${resolvedFocus.coreUnknown}。先完成找风险、拆边界、做实验三步；提问不设上限，之后仍可继续追问。`,
       }])
     }
 
@@ -269,7 +274,7 @@ function HearingPageContent() {
   }, [caseToken, router])
 
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    chatEnd.current?.scrollIntoView({ behavior: motionScrollBehavior(), block: "nearest" })
   }, [messages, isTyping])
 
   useEffect(() => {
@@ -302,7 +307,7 @@ function HearingPageContent() {
     setIsSearchingWitnesses(true)
     setError("")
     try {
-      const query = `${caseFile.decision} ${caseFile.reason} ${searchHint.trim()}`.trim().slice(0, 100)
+      const query = `${caseFile.decision.slice(0, 45)} ${caseFile.focusQuestion?.slice(0, 35) || caseFile.reason.slice(0, 35)} ${searchHint.trim()}`.trim().slice(0, 100)
       const response = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -361,6 +366,7 @@ function HearingPageContent() {
       })
       const data = await response.json()
       if (!response.ok || !data.synthesis) return null
+      if (data.warning) setWarning(String(data.warning))
       return data.synthesis as SynthesisData
     } catch {
       return null
@@ -376,7 +382,7 @@ function HearingPageContent() {
     return !noCoverage && !/^(这一点我的经历里没有答案|没有答案|无法回答|不知道)[。！\s]*$/.test(reply)
   }
 
-  const sendQuestion = async (question: string, method: Strategy = strategy) => {
+  const sendQuestion = async (question: string, method: Strategy = strategy, isFocusQuestion = false) => {
     const text = question.trim()
     if (!text) return setError("先写一个具体问题。")
     if (!witnesses.length) return setError("证人尚未就位，请稍后重试。")
@@ -388,7 +394,11 @@ function HearingPageContent() {
     setInput("")
     setError("")
     setRetryQuestion(null)
-    setMessages((previous) => [...previous, { role: "user", text: `【${method}】${text}` }])
+    setMessages((previous) => [...previous, {
+      role: "user",
+      text: isFocusQuestion ? text : `【${method}】${text}`,
+      focusQuestion: isFocusQuestion,
+    }])
     setIsTyping(true)
 
     try {
@@ -429,7 +439,7 @@ function HearingPageContent() {
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
-            query: `${text} ${caseFile.decision}`.slice(0, 100),
+            query: `${caseFile.decision.slice(0, 45)} ${caseFile.focusQuestion?.slice(0, 30) || text}`.slice(0, 100),
             caseFile,
             excludeUrls: [...new Set([...excludedWitnessUrls, ...currentUrls])],
             excludeAuthors: [...new Set([...excludedWitnessAuthors, ...currentAuthors])],
@@ -558,7 +568,7 @@ function HearingPageContent() {
             tempId,
           }])
 
-          await new Promise((resolve) => window.setTimeout(resolve, 1200))
+          await motionDelay(520)
 
           setMessages((previous) => previous.map((message) => message.tempId === tempId
             ? {
@@ -577,7 +587,7 @@ function HearingPageContent() {
             newInsights.push({ text: takeaway, witness: result.witness.name, round: nextAsked, evidenceQuote: data.evidenceQuote })
           }
 
-          await new Promise((resolve) => window.setTimeout(resolve, 450))
+          await motionDelay(140)
           setSpotActive(false)
         }
 
@@ -599,7 +609,7 @@ function HearingPageContent() {
             appearOrder: appearOrder++,
           }])
           newInsights.push({
-            text: `合议倾向：${synthesis.answer}`,
+            text: synthesis.answer,
             witness: "刘看山合议席",
             round: nextAsked,
             kind: "synthesis",
@@ -627,7 +637,7 @@ function HearingPageContent() {
         ])
         if (synthesis) {
           setInsights((previous) => [...previous, {
-            text: `合议倾向：${synthesis.answer}`,
+            text: synthesis.answer,
             witness: "刘看山合议席",
             round: nextAsked,
             kind: "synthesis",
@@ -683,7 +693,7 @@ function HearingPageContent() {
         text: formatSynthesis(synthesis),
       }])
       setInsights((previous) => [...previous, {
-        text: `合议倾向：${synthesis.answer}`,
+        text: synthesis.answer,
         witness: "刘看山合议席",
         round: nextAsked,
         kind: "synthesis",
@@ -856,7 +866,7 @@ function HearingPageContent() {
         thinking: true,
         tempId,
       }])
-      await new Promise((resolve) => window.setTimeout(resolve, 1300))
+      await motionDelay(520)
 
       const covered = data.coverage !== "none"
       setMessages((previous) => previous.map((message) => message.tempId === tempId
@@ -873,7 +883,7 @@ function HearingPageContent() {
           }
         : message))
 
-      await new Promise((resolve) => window.setTimeout(resolve, 900))
+      await motionDelay(180)
       setSpotActive(false)
 
       // 只有正面回应（有 boundary 依据）才记入案卷，不计入三回合
@@ -996,16 +1006,27 @@ function HearingPageContent() {
 
       <section className="case-strip">
         <div><span>本案决定</span><strong>{caseFile.decision || "正在读取案卷……"}</strong></div>
-        <div className="case-reason"><span>待检验的核心理由</span><p>{caseFile.reason || "未填写"}</p></div>
+        {caseFile.reason && <div className="case-reason"><span>你目前的想法</span><p>{caseFile.reason}</p></div>}
         {caseFile.options?.length === 2 && <div className="case-options"><span>A</span>{caseFile.options[0]}<span>B</span>{caseFile.options[1]}</div>}
       </section>
 
       {!loading && focus && (
         <section className="focus-panel">
           <div>
-            <span>本轮只审一个问题</span>
+            <span>{caseFile.focusQuestion ? "你最想先弄清楚的问题" : "本轮只审一个问题"}</span>
             <h2>{focus.coreUnknown}</h2>
             <p>{focus.why}</p>
+            {caseFile.focusQuestion && (
+              <button
+                className="focus-ask-button"
+                type="button"
+                disabled={isTyping || isGenerating || isSearchingWitnesses}
+                onClick={() => void sendQuestion(caseFile.focusQuestion || focus.coreUnknown, "证据追问", true)}
+              >
+                直接问这个问题并查看 AI 回答 →
+              </button>
+            )}
+            {caseFile.focusQuestion && <small className="focus-ask-note">原问题会交给全部证人；答复会标出证词原文和证据不足之处。</small>}
           </div>
           <details>
             <summary>本轮暂不讨论</summary>
@@ -1085,6 +1106,8 @@ function HearingPageContent() {
                             </span>
                           ) : message.role === "witness" ? (
                             <span className="message-who">{message.who} · {message.coverage === "direct" ? "直接相关" : "部分相关"}{message.duplicate ? " · 重复引用，不计新笔记" : ""}</span>
+                          ) : message.role === "user" ? (
+                            <span className="message-who user-question-who">你 · {message.focusQuestion ? "你最想知道的问题" : "本轮追问"}</span>
                           ) : message.objection ? (
                             <span className="message-who">你 · 当庭反对</span>
                           ) : message.prosecutor ? (
@@ -1092,7 +1115,7 @@ function HearingPageContent() {
                           ) : message.evidence ? (
                             <span className="message-who evidence-who">证物审查 · 当事人收藏</span>
                           ) : message.synthesis ? (
-                            <span className="message-who">陪审团合议 · 直接回答，不代表知乎作者</span>
+                            <span className="message-who">AI 合议席 · 回答你的问题（推理，不代表知乎作者）</span>
                           ) : (
                             <span className="message-who">{message.note ? "刘看山的看山笔记" : "刘看山 · 主持"}</span>
                           )}

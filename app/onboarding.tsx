@@ -2,20 +2,20 @@
 
 import { useEffect, useState } from "react"
 
-const STORAGE_KEY = "jury_onboarding_seen_v2"
+const STORAGE_KEY = "jury_onboarding_seen_v3"
 
 const STEPS = [
   {
     eyebrow: "01 / 它是什么",
-    title: "不是问 AI “我该怎么办”",
-    description: "这是一次决策预演。证人只谈真实经历；刘看山在每轮末尾负责合议，直接回答你的问题并标注推理。",
-    points: ["证人负责可核对事实", "合议席负责直接回答", "最后给你一个现实行动"],
+    title: "先说你最想知道什么",
+    description: "写下正在犹豫的选择，再选填你最想得到的答案。刘看山会优先找相关经历；证据不足时会说明缺口，并给你一个能继续验证的动作。",
+    points: ["只写决定也能开始", "真实回答可点回原文核对", "演示角色会明确标注"],
   },
   {
     eyebrow: "02 / 你要做什么",
-    title: "只需要完成三个问题",
-    description: "每一步都只回答一件事，不会让你在海量建议里自己找重点。",
-    points: ["第 1 问：这件事最可能死在哪？", "第 2 问：这条经验什么时候不适用？", "第 3 问：7 天最小怎么验证？"],
+    title: "跟着问题一步步问",
+    description: "你不用先想出完美答案。先看不同经历，再追问风险、适用边界和下一步怎么验证。",
+    points: ["先找与你的问题相关的经历", "不适用时可以直接提出异议", "最后把讨论收束成一个小行动"],
   },
   {
     eyebrow: "03 / 你会得到什么",

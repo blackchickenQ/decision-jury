@@ -5,11 +5,13 @@ import { Suspense, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
 import WitnessAvatar from "../witness-avatars"
+import { motionDelay, motionScrollBehavior, prefersReducedMotion } from "../motion"
 
 type Mode = "single" | "compare" | "premortem"
 type CaseFile = {
   mode: Mode
   decision: string
+  focusQuestion?: string
   reason: string
   constraint: string
   options: string[]
@@ -133,7 +135,8 @@ function JuryPageContent() {
   const [objectionBusy, setObjectionBusy] = useState(false)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setIntro(false), 3200)
+    const introDuration = prefersReducedMotion() ? 0 : 1050
+    const timer = window.setTimeout(() => setIntro(false), introDuration)
     return () => window.clearTimeout(timer)
   }, [])
 
@@ -190,7 +193,12 @@ function JuryPageContent() {
       const requestOptions = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: `${currentCase.decision} ${currentCase.reason}`.slice(0, 100), caseFile: currentCase }),
+        body: JSON.stringify({
+          query: currentCase.focusQuestion
+            ? `${currentCase.decision.slice(0, 50)} ${currentCase.focusQuestion.slice(0, 50)}`.trim().slice(0, 100)
+            : `${currentCase.decision} ${currentCase.reason}`.slice(0, 100),
+          caseFile: currentCase,
+        }),
       }
       const [response, focusResponse] = await Promise.all([
         fetch("/api/search", requestOptions),
@@ -208,7 +216,7 @@ function JuryPageContent() {
         ? "A、B 两个选项都已入卷。别急着选边，先问清每段经历支持什么、又在什么条件下会反转。"
         : currentCase.mode === "premortem"
           ? "现在假设这个决定已经失败。我们不安慰当事人，只找死因、早期信号和还能补救的动作。"
-          : "三位证人已经到席。每个问题都会同题交给所有证人，只把相关回答整理入卷；不知道怎么问，就点我推荐的问题。"
+          : `${fetchedWitnesses.length} 位证人已经到席。真实回答可点回知乎原文；演示角色会明确标注。每个问题都会同题交给所有证人，只把相关回答整理入卷；不知道怎么问，就点我推荐的问题。`
       setMessages([{ role: "guide", text: opening }])
     }
     void loadPreparation()
@@ -222,7 +230,7 @@ function JuryPageContent() {
   }, [caseToken, router])
 
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    chatEnd.current?.scrollIntoView({ behavior: motionScrollBehavior(), block: "nearest" })
   }, [messages, isTyping])
 
   useEffect(() => {
@@ -336,7 +344,7 @@ function JuryPageContent() {
             tempId,
           }])
 
-          await new Promise((resolve) => window.setTimeout(resolve, 1200))
+          await motionDelay(520)
 
           setMessages((previous) => previous.map((message) => message.tempId === tempId
             ? {
@@ -353,11 +361,11 @@ function JuryPageContent() {
 
           if (!duplicate) {
             newInsights.push({ text: takeaway, witness: result.witness.name, round: nextAsked, evidenceQuote: data.evidenceQuote })
-            await new Promise((resolve) => window.setTimeout(resolve, 650))
+            await motionDelay(220)
             setMessages((previous) => [...previous, { role: "guide", text: `${result.witness.name}：${takeaway}`, note: true, appearOrder: appearOrder++ }])
           }
 
-          await new Promise((resolve) => window.setTimeout(resolve, 450))
+          await motionDelay(140)
         }
 
         setMessages((previous) => [...previous, {
@@ -458,7 +466,7 @@ function JuryPageContent() {
         thinking: true,
         tempId,
       }])
-      await new Promise((resolve) => window.setTimeout(resolve, 1300))
+      await motionDelay(520)
 
       const covered = data.coverage !== "none"
       setMessages((previous) => previous.map((message) => message.tempId === tempId
@@ -594,7 +602,10 @@ function JuryPageContent() {
 
       <section className="case-strip">
         <div><span>本案决定</span><strong>{caseFile.decision || "正在读取案卷……"}</strong></div>
-        <div className="case-reason"><span>待检验的核心理由</span><p>{caseFile.reason || "未填写"}</p></div>
+        <div className="case-reason">
+          <span>{caseFile.focusQuestion ? "你最想知道" : "你目前的想法"}</span>
+          <p>{caseFile.focusQuestion || caseFile.reason || "进入询问室后，刘看山会帮你找关键问题"}</p>
+        </div>
         {caseFile.options?.length === 2 && <div className="case-options"><span>A</span>{caseFile.options[0]}<span>B</span>{caseFile.options[1]}</div>}
       </section>
 
@@ -612,7 +623,9 @@ function JuryPageContent() {
       {loading ? (
         <section className="summoning-panel">
           <LiuKanshan pose="thinking" />
-          <div><span className="file-kicker">SUMMONING WITNESSES</span><h1>刘看山正在传唤证人</h1><p>寻找与「{caseFile.decision}」相关的知乎真实经历，并把原文装订进案卷。</p><div className="loading-line"><span /></div></div>
+          <div><span className="file-kicker">SUMMONING WITNESSES</span><h1>刘看山正在传唤证人</h1><p>{caseFile.focusQuestion
+            ? `围绕「${caseFile.decision}」和你最想知道的「${caseFile.focusQuestion}」检索知乎经历；找不到足够原文时会标出演示角色。`
+            : `寻找与「${caseFile.decision}」相关的知乎经历；找不到足够原文时会标出演示角色。`}</p><div className="loading-line"><span /></div></div>
         </section>
       ) : (
         <div className="jury-layout prep-layout">

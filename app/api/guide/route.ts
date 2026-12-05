@@ -2,6 +2,7 @@ import { callChatJson } from "../llm"
 
 type CaseFile = {
   decision?: string
+  focusQuestion?: string
   reason?: string
   constraint?: string
   coreUnknown?: string
@@ -27,20 +28,15 @@ type Testimony = {
 }
 
 type Synthesis = {
-  stance: "支持" | "反对" | "先验证"
   answer: string
-  basis: string[]
-  uncertainty: string
-  followup: string
 }
 
-function fallbackSynthesis(question: string, caseFile: CaseFile): Synthesis {
+function fallbackSynthesis(question: string, caseFile: CaseFile, testimonies: Testimony[] = []): Synthesis {
+  const related = testimonies.filter((item) => item.coverage !== "none" && item.reply?.trim())
+  const examples = related.slice(0, 2).map((item) => `${item.name || "一位证人"}提到「${item.reply!.slice(0, 45)}」`)
+  const evidenceContext = examples.length ? `我看到${examples.join("；")}。` : "当前证词没有直接谈到这件事。"
   return {
-    stance: "先验证",
-    answer: `针对「${question}」，更稳妥的倾向是先把不可逆决定推后，用小规模现实反馈验证「${caseFile.coreUnknown || caseFile.reason || "当前核心判断"}」。`,
-    basis: [],
-    uncertainty: "这个判断缺少直接对应的知乎证词，可能遗漏你的行业、资源和时间窗口差异。",
-    followup: "7 天内，通过 1 个渠道联系 5 位目标对象，完成 1 次真实询问，并记录实际选择或付费信号。",
+    answer: `${evidenceContext}但它们还没有直接回答「${question}」。我不想把相邻经验说成结论；以目前材料，只能先把这个答案留作未知。`,
   }
 }
 
@@ -62,29 +58,20 @@ export async function POST(req: Request) {
     const history: HistoryMessage[] = Array.isArray(body.history) ? body.history.slice(-8) : []
     if (!question) return Response.json({ error: "缺少问题" }, { status: 400 })
 
-    const fallback = fallbackSynthesis(question, caseFile)
+    const fallback = fallbackSynthesis(question, caseFile, testimonies)
     if (!process.env.ZHIPU_API_KEY) {
-      return Response.json({ synthesis: fallback, warning: "模型暂不可用，当前展示有限推理模板。" })
+      return Response.json({ synthesis: fallback, warning: "AI 合议暂不可用；这次没有生成答案，请检查模型配置后重试。" })
     }
 
-    const systemPrompt = `你是「决策陪审团」的合议席，由刘看山代为宣读。证人或证词已经作答，你负责综合它们，直接回答用户的问题。
+    const systemPrompt = `你是决策陪审团的 AI 合议席，像一位会独立思考、表达鲜活的产品搭档，和用户一起把眼前这个决定想透。不是证人的代言人，也不是把案卷改写成报告的秘书。
 
-必须遵守：
-1. 你的回答不是知乎作者的经历，不得伪造证词、原作者经历、引用或具体案例数字。
-2. 优先综合已有证词中的共识、分歧和适用边界；证词没有覆盖时，可以给有限决策推理，但必须承认证据缺口。
-3. 必须给出明确倾向：支持、反对或先验证。禁止“这取决于你”“请自行判断”“请继续追问”这类空话。
-4. 回答要短。answer 100 字以内，basis 最多 3 条且每条 30 字以内，uncertainty 50 字以内，followup 70 字以内。
-5. followup 必须包含“7 天内、1 个渠道、3–10 位对象、记录 1 项实际行为或付费信号”，并且失败了也可撤回。
-6. 不冒充真人，不提供医疗、法律、金融等专业结论。
+先在心里想清两件事：用户这一问到底要知道什么；现有证词支持你走到哪一步。然后用自然中文直接回应。可以有鲜明判断、指出隐藏前提、提出新角度、适度联想或给实用估算，不需要每次都用同一种结论。把“证词里写的”和“你据此推出来的”说清楚，但别把回答拆成固定栏目。
 
-只输出 JSON：
-{
-  "stance": "支持 / 反对 / 先验证",
-  "answer": "直接回答用户问题，必须有明确倾向",
-  "basis": ["用了哪位证人的哪条经历，简述即可"],
-  "uncertainty": "这个回答最可能错在哪里，一句话",
-  "followup": "一个 7 天内可执行的具体下一步"
-}`
+窄问题就答窄问题。用户问人数，先谈人数，不要绕去讲一整套用户研究；问 A 和 B，就对照 A 和 B；问个人情况，就结合他的条件。不要复述决定和证词摘要，不要为了显得周全扩写成通用清单或编号计划。可以挑战用户问题里的前提，但要说出具体理由；行动建议不是每轮必需。
+
+不要虚构知乎作者的经历、原文、身份或数字。证词没有数据时，可以给你自己的合理估计，但明确说这是估算或起点，不是来源事实；没有负责任估算时就坦白不确定。市场热度、流量、下载量和口头兴趣不能单独证明真实付费。避免“作为 AI”、空泛免责声明和重复套话。
+
+回答长度随问题变化：简单问题几句即可，值得推演的问题可以展开。只输出 JSON：{"answer":"自然、完整地回答用户，不使用固定栏目标题"}`
 
     const generated = await callChatJson({
       messages: [
@@ -94,6 +81,7 @@ export async function POST(req: Request) {
           content: `【决定】${caseFile.decision || "未提供"}
 【最相信的判断】${caseFile.reason || "未提供"}
 【底线】${caseFile.constraint || "未提供"}
+【用户最初写下的问题】${caseFile.focusQuestion || "未单独填写；以本轮问题为准"}
 【当前核心未知】${caseFile.coreUnknown || "未提供"}
 【现有证人摘要】${witnesses.map((witness) => `${witness.name || witness.tag || "证人"}：${witness.quote || ""}`).join("\n")}
 【本轮证人或证词回答】${testimonies.map((item) => `${item.name || "证人"}（${item.role || "证词"}，${item.coverage || "none"}）：${item.reply || "未覆盖"}`).join("\n")}
@@ -101,35 +89,49 @@ export async function POST(req: Request) {
 【用户问题】${question}`,
         },
       ],
-      temperature: 0.25,
-      maxTokens: 520,
+      temperature: 0.8,
+      maxTokens: 480,
       timeoutMs: 25000,
     })
-    if (!generated) return Response.json({ synthesis: fallback })
+    if (!generated) return Response.json({ synthesis: fallback, warning: "合议模型没有返回结果；本次如实标记为未能回答。" })
 
     const raw = String(generated.data.choices?.[0]?.message?.content || "").replace(/```json|```/g, "").trim()
     const start = raw.indexOf("{")
     const end = raw.lastIndexOf("}")
-    if (start < 0 || end <= start) return Response.json({ synthesis: fallback })
+    if (start < 0 || end <= start) return Response.json({ synthesis: fallback, warning: "合议模型返回格式异常；本次如实标记为未能回答。" })
     const parsed = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>
-    const parsedBasis = Array.isArray(parsed.basis)
-      ? parsed.basis.map(toText).filter(Boolean).slice(0, 3)
-      : []
     const parsedSynthesis: Synthesis = {
-      stance: ["支持", "反对", "先验证"].includes(String(parsed.stance))
-        ? parsed.stance as Synthesis["stance"]
-        : fallback.stance,
-      answer: toText(parsed.answer).slice(0, 200) || fallback.answer,
-      basis: parsedBasis,
-      uncertainty: toText(parsed.uncertainty).slice(0, 120) || fallback.uncertainty,
-      followup: toText(parsed.followup).slice(0, 160) || fallback.followup,
+      answer: toText(parsed.answer).slice(0, 1000) || fallback.answer,
     }
-    const actionable = /\d+\s*天/.test(parsedSynthesis.followup) &&
-      /\d+\s*(位|名|个|人|次)/.test(parsedSynthesis.followup)
-    const synthesis = actionable ? parsedSynthesis : { ...parsedSynthesis, followup: fallback.followup }
+    const asksUserSampleSize = /(多少|几|几个|几位|几名|几人).{0,12}(用户|客户|目标对象|受访者|样本|人|位|名)|(用户|客户|目标对象|受访者|样本).{0,12}(多少|几|几个|人数|样本数)/.test(question)
+    const relevantEvidence = testimonies
+      .filter((item) => item.coverage !== "none")
+      .map((item) => item.reply || "")
+      .join("\n")
+    const evidenceHasSampleSize = /(?:\d+|[一二三四五六七八九十两]+)\s*(?:到|至|-|–)?\s*(?:\d+|[一二三四五六七八九十两]+)?\s*(?:位|名|个人|人)\s*(?:目标)?(?:用户|客户|受访者|对象|样本)|(?:用户|客户|受访者|目标对象|样本)[^。；\n]{0,16}(?:\d+|[一二三四五六七八九十两]+)\s*(?:位|名|人)/.test(relevantEvidence)
+    if (asksUserSampleSize && !evidenceHasSampleSize) {
+      const proposedSample = parsedSynthesis.answer.match(/(?:\d+\s*(?:到|至|-|–)?\s*\d*\s*(?:位|名|个|人)\s*(?:目标)?(?:用户|客户|对象)?|(?:目标)?(?:用户|客户|对象)[^，。；\n]{0,8}\d+\s*(?:位|名|个|人))/)?.[0]
+      const alreadyQualified = /(粗略|估算|经验(?:值|判断|范围)?|试访起点|不是.{0,8}(?:证词|统计|样本)|并非.{0,8}(?:证词|统计|样本))/.test(parsedSynthesis.answer)
+      if (proposedSample && !alreadyQualified) {
+        parsedSynthesis.answer = `${parsedSynthesis.answer}\n\n其中的「${proposedSample}」是我给的粗略试访建议，不是证词提供的数字，也不是判断是否继续的统计门槛。`
+      } else if (!proposedSample && !/证词.{0,12}(没有|未|不足).{0,12}(人数|样本数|数字|阈值)/.test(parsedSynthesis.answer)) {
+        parsedSynthesis.answer = `${parsedSynthesis.answer}\n\n这几条证词没有提供人数依据，我不想把一个没有出处的数字说成判断门槛。`
+      }
+    }
+    const paymentQuestion = /(付费|付钱|支付|购买|定价|营收|收入|变现|商业化)/.test(`${question} ${caseFile.focusQuestion || ""} ${caseFile.coreUnknown || ""}`)
+    const observedPayment = /(?:\d+\s*(?:位|个)?[^。；\n]{0,16}(?:实际付费|付款|购买|订阅|成交|订单)|(?:实际付费|付款|购买|订阅|成交|订单)[^。；\n]{0,16}\d+\s*(?:位|个|单|笔|元|美元)|付费用户|订阅收入|营收|月收入|真实订单|定金|预付款)/i.test(
+      relevantEvidence,
+    )
+    const synthesis = parsedSynthesis
+    if (paymentQuestion && !observedPayment) {
+      const caveat = "顺带说明：这几条证词没有直接的购买、付款或订单记录，所以关于付费的部分只能算推断，不能当成已验证的意愿。"
+      if (!/没有.*(?:购买|付款|订单|交易)|(?:购买|付款|订单|交易).*(?:没有|缺少|不足)/.test(synthesis.answer)) {
+        synthesis.answer = `${synthesis.answer}\n\n${caveat}`
+      }
+    }
     return Response.json({ synthesis })
   } catch {
-    const body = fallbackSynthesis("这个问题", caseFile)
+    const body = fallbackSynthesis(String(caseFile.focusQuestion || "当前问题"), caseFile)
     return Response.json({ synthesis: body, warning: "综合研判暂时不可用，请稍后重试。" })
   }
 }

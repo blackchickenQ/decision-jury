@@ -15,6 +15,7 @@ function CaseQuestionInner() {
   const activeMode = MODES.find((item) => item.id === mode) ?? MODES[0]
 
   const [decision, setDecision] = useState("")
+  const [focusQuestion, setFocusQuestion] = useState("")
   const [reason, setReason] = useState("")
   const [constraint, setConstraint] = useState("")
   const [options, setOptions] = useState(["", ""])
@@ -24,6 +25,7 @@ function CaseQuestionInner() {
 
   const fillPreset = (preset: (typeof PRESETS)[number]) => {
     setDecision(preset.decision)
+    setFocusQuestion(preset.focusQuestion ?? "")
     setReason(preset.reason)
     setConstraint(preset.constraint)
     setOptions(preset.options ?? ["", ""])
@@ -34,6 +36,7 @@ function CaseQuestionInner() {
     const caseFile = {
       mode,
       decision: decision.trim(),
+      focusQuestion: focusQuestion.trim(),
       reason: reason.trim(),
       constraint: constraint.trim(),
       options: mode === "compare" ? options.map((item) => item.trim()) : [],
@@ -50,10 +53,6 @@ function CaseQuestionInner() {
   const handleSubmit = () => {
     if (!decision.trim()) {
       setError("先写下你正在犹豫的决定，或者点一个示例快速填入。")
-      return
-    }
-    if (!reason.trim()) {
-      setError(mode === "premortem" ? "再补一条你最怕失败毁在哪里，陪审团才知道该质疑什么。" : "再补一条你最依赖的成立理由，陪审团才知道该质疑什么。")
       return
     }
     if (mode === "compare" && (!options[0].trim() || !options[1].trim())) {
@@ -77,7 +76,7 @@ function CaseQuestionInner() {
         <div className="hero-story">
           <div className="eyebrow"><span />第二步 / 填写问题</div>
           <h1>把你的决定<br />交给证人席。<br /><em>{activeMode.name}</em></h1>
-          <p className="hero-lead">{activeMode.description}。填完下面的问题，刘看山就会传唤三位证人开始对质。</p>
+          <p className="hero-lead">{activeMode.description}。先写下你要做的选择；也可以告诉刘看山你最想知道什么，他会优先围绕这个问题找证据、给答案。</p>
           <div className="companion-note">
             <LiuKanshan pose="guide" />
             <div><strong>刘看山 · 证据引导员</strong><p>写得越具体，证人的反驳就越准。没想好可以直接点右侧示例。</p></div>
@@ -88,13 +87,13 @@ function CaseQuestionInner() {
         <div className="case-intake-wrap">
           <div className="case-intake">
             <div className="file-heading">
-              <div><span className="file-kicker">NEW CASE / 新建案件</span><h2>今天，要审什么决定？</h2></div>
+            <div><span className="file-kicker">NEW CASE / 新建案件</span><h2>先写下你正在纠结的事</h2></div>
               <span className="file-number">№ 001</span>
             </div>
 
             <div className="mode-tag"><span>{activeMode.index}</span> 当前模式：{activeMode.name}</div>
 
-            <label className="field-label" htmlFor="decision"><span>1</span>{activeMode.question}</label>
+            <label className="field-label" htmlFor="decision"><span>1</span>{activeMode.question}<small>必填</small></label>
             <textarea
               id="decision"
               value={decision}
@@ -110,16 +109,27 @@ function CaseQuestionInner() {
               </div>
             )}
 
-            <label className="field-label" htmlFor="reason"><span>2</span>{mode === "premortem" ? "如果失败，你最怕它毁在哪里？" : "你最依赖的成立理由是什么？"}<small>这是本次质询的靶子</small></label>
+            <label className="field-label" htmlFor="focus-question"><span>2</span>你最想先弄清楚什么？<small>选填，优先回答</small></label>
+            <textarea
+              id="focus-question"
+              value={focusQuestion}
+              onChange={(event) => setFocusQuestion(event.target.value)}
+              placeholder={mode === "compare" ? "例如：大厂和初创，哪条路更适合我现在的目标？" : "例如：我该先验证多少真实付费用户，再决定要不要休学？"}
+              rows={2}
+              maxLength={120}
+            />
+            <p className="field-hint">写了就会优先回答；留空时，刘看山会根据你的决定帮你找关键问题。</p>
+
+            <label className="field-label" htmlFor="reason"><span>3</span>{mode === "premortem" ? "你最担心哪里出问题？" : "你为什么倾向这么选？"}<small>选填，帮助理解你的想法</small></label>
             <textarea
               id="reason"
               value={reason}
               onChange={(event) => setReason(event.target.value)}
-              placeholder={mode === "premortem" ? "例如：最怕既没考上，又失去职业连续性" : "例如：海外用户愿意付费，我也有独立开发能力"}
+              placeholder={mode === "premortem" ? "例如：最怕既没考上，又失去职业连续性" : "例如：我觉得海外用户更愿意为这类工具付费"}
               rows={2}
             />
 
-            <label className="field-label" htmlFor="constraint"><span>3</span>你的底线或限制是什么？<small>选填，但很重要</small></label>
+            <label className="field-label" htmlFor="constraint"><span>4</span>你的底线或限制是什么？<small>选填</small></label>
             <input
               id="constraint"
               value={constraint}
@@ -129,7 +139,7 @@ function CaseQuestionInner() {
 
             {error && <p className="form-error" role="alert">{error}</p>}
             <button className="primary-cta" type="button" onClick={handleSubmit}><span>让刘看山开庭</span><b>→</b></button>
-            <p className="intake-footnote">预计 3–5 分钟 · 证词保留原文链接 · 你可以随时提出异议</p>
+            <p className="intake-footnote">只写决定也能开始 · 想问的问题会优先进入审理 · 预计 3–5 分钟</p>
           </div>
 
           {modePresets.length > 0 && (

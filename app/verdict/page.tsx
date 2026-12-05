@@ -9,11 +9,25 @@ import { addReview, getReviewFor, formatDate } from "../review"
 import ExportArticle from "../export-article"
 import Onboarding from "../onboarding"
 import { ensureJuryStateVersion } from "../jury-state"
+import { prefersReducedMotion } from "../motion"
 
 type Witness = { name: string; tag: string; quote: string; sourceUrl?: string; role?: string; isDemo?: boolean }
 type ExperimentStep = { title: string; detail: string; metric: string }
 type EvidenceItem = { claim: string; quote: string; witness: string; sourceUrl?: string; isDemo?: boolean }
-type ComparisonRow = { dimension: string; aScore: number | null; aBasis: string; bScore: number | null; bBasis: string }
+type ComparisonCitation = { quote?: string; witness?: string; sourceUrl?: string }
+type ComparisonRow = {
+  dimension: string
+  aScore: number | null
+  aBasis: string
+  aQuote?: string
+  aWitness?: string
+  aSourceUrl?: string
+  bScore: number | null
+  bBasis: string
+  bQuote?: string
+  bWitness?: string
+  bSourceUrl?: string
+}
 type Insight = { text: string; witness: string; round: number; evidenceQuote?: string }
 type DecisionBranches = { ifPass: string; ifMixed: string; ifFail: string }
 type VerdictData = {
@@ -41,7 +55,7 @@ export default function VerdictPage() {
     </Suspense>
   )
 }
-type CaseFile = { mode?: string; decision?: string; reason?: string; constraint?: string; options?: string[]; createdAt?: string }
+type CaseFile = { mode?: string; decision?: string; focusQuestion?: string; reason?: string; constraint?: string; options?: string[]; createdAt?: string }
 
 function getReviewDate(createdAt?: string) {
   const base = createdAt ? new Date(createdAt) : new Date()
@@ -72,7 +86,8 @@ function VerdictPageContent() {
   const [joinedDate, setJoinedDate] = useState("")
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setIntro(false), 3500)
+    const introDuration = prefersReducedMotion() ? 0 : 1250
+    const timer = window.setTimeout(() => setIntro(false), introDuration)
     return () => window.clearTimeout(timer)
   }, [])
 
@@ -115,18 +130,20 @@ function VerdictPageContent() {
   const hasClaimEvidence = Boolean(verdict?.evidences?.length)
   const sectionNo = (base: number) => String(base + (hasComparison && base >= 2 ? 1 : 0) + (hasClaimEvidence && base >= 6 ? 1 : 0)).padStart(2, "0")
   const claimEvidenceNo = String(6 + (hasComparison ? 1 : 0)).padStart(2, "0")
-  const renderScore = (score: number | null, basis: string) => (
+  const renderScore = (score: number | null, basis: string, citation: ComparisonCitation = {}) => (
     <div className="comparison-cell">
       {score === null
         ? <em>待核对</em>
         : <span className="score-dots" aria-label={`${score} / 5 分`}>{[0, 1, 2, 3, 4].map((dot) => <i key={dot} className={dot < score ? "filled" : ""} />)}</span>}
       <p>{basis}</p>
+      {citation.quote && <blockquote className="comparison-quote">「{citation.quote}」<small>{citation.witness}</small></blockquote>}
+      {citation.sourceUrl && <a className="comparison-source" href={citation.sourceUrl} target="_blank" rel="noreferrer">核对这条评分依据 ↗</a>}
     </div>
   )
 
   const copyVerdict = async () => {
     if (!verdict) return
-    const text = `【决策陪审团 · 7 天实验卡】\n决定：${caseFile.decision || "未填写"}\n核心未知：${verdict.coreUnknown || "未填写"}\n裁决：${verdict.verdict}\n最大风险：${verdict.deathCause}\n7 天实验：${verdict.action}\n通过指标：${verdict.successMetric}\n停止条件：${verdict.stopCondition}\n达到：${verdict.branches?.ifPass || "未填写"}\n中间：${verdict.branches?.ifMixed || "未填写"}\n失败：${verdict.branches?.ifFail || "未填写"}\n复盘：${reviewDate}`
+    const text = `【决策陪审团 · 7 天实验卡】\n决定：${caseFile.decision || "未填写"}\n我最想知道：${caseFile.focusQuestion || verdict.coreUnknown || "未填写"}\n裁决：${verdict.verdict}\n回答与依据：${verdict.summary}\n最大风险：${verdict.deathCause}\n7 天实验：${verdict.action}\n通过指标：${verdict.successMetric}\n停止条件：${verdict.stopCondition}\n达到：${verdict.branches?.ifPass || "未填写"}\n中间：${verdict.branches?.ifMixed || "未填写"}\n失败：${verdict.branches?.ifFail || "未填写"}\n复盘：${reviewDate}`
     try {
       await navigator.clipboard.writeText(text)
       setCopyStatus("裁决摘要已复制")
@@ -207,7 +224,7 @@ function VerdictPageContent() {
         </details>
 
         <section className="verdict-focus">
-          <span>本次只验证这一个未知</span>
+          <span>{caseFile.focusQuestion ? "你最想得到的答案，先从这个问题开始" : "本次只验证这一个未知"}</span>
           <h2>{verdict?.coreUnknown || `「${caseFile.reason || "当前判断"}」是否真的会转化为可观察行动？`}</h2>
         </section>
 
@@ -235,18 +252,22 @@ function VerdictPageContent() {
         {insights.length > 0 && (
           <section className="verdict-notes-section">
             <div className="section-heading">
-              <span>HEARING NOTES / 合议依据</span>
-              <h2>本裁决来自这 {insights.length} 条审理笔记</h2>
+              <span>{verdict?.warning?.startsWith("付费意愿核验提示：") ? "HEARING NOTES / 背景线索" : "HEARING NOTES / 合议依据"}</span>
+              <h2>{verdict?.warning?.startsWith("付费意愿核验提示：")
+                ? `这些笔记提供背景信息，不是实际付款证据（${insights.length} 条）`
+                : `本裁决来自这 ${insights.length} 条审理笔记`}</h2>
             </div>
             <div className="verdict-notes-list">
               {insights.slice(0, 6).map((insight, index) => {
                 const source = witnesses.find((witness) => witness.name === insight.witness)
                 return (
                   <article className="verdict-note" key={`${insight.round}-${insight.witness}-${index}`}>
-                    <span>第 {insight.round} 回合 · {insight.witness}</span>
+                    <span>第 {insight.round} 回合 · {insight.witness} · {source?.isDemo ? "机制演示" : source?.sourceUrl ? "知乎原文可核对" : "来源待核对"}</span>
                     <p>{insight.text}</p>
                     {insight.evidenceQuote && <blockquote>「{insight.evidenceQuote}」</blockquote>}
-                    {source?.sourceUrl && !source.isDemo && <a href={source.sourceUrl} target="_blank" rel="noreferrer">核对原文 ↗</a>}
+                    {source?.sourceUrl && !source.isDemo
+                      ? <a href={source.sourceUrl} target="_blank" rel="noreferrer">核对知乎原文 ↗</a>
+                      : <small className="verdict-note-source">{source?.isDemo ? "演示角色内容，不代表真实用户经历" : "本条暂未关联可核对的知乎原文"}</small>}
                   </article>
                 )
               })}
@@ -270,8 +291,8 @@ function VerdictPageContent() {
               {(verdict?.comparison || []).map((row) => (
                 <div className="comparison-row" key={row.dimension}>
                   <strong>{row.dimension}</strong>
-                  {renderScore(row.aScore, row.aBasis)}
-                  {renderScore(row.bScore, row.bBasis)}
+                  {renderScore(row.aScore, row.aBasis, { quote: row.aQuote, witness: row.aWitness, sourceUrl: row.aSourceUrl })}
+                  {renderScore(row.bScore, row.bBasis, { quote: row.bQuote, witness: row.bWitness, sourceUrl: row.bSourceUrl })}
                 </div>
               ))}
             </div>

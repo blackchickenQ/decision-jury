@@ -10,12 +10,14 @@ type ZhihuItem = {
 }
 type CaseFile = {
   decision?: string
+  focusQuestion?: string
   reason?: string
   constraint?: string
 }
 
 function buildDemoWitnesses(caseFile: CaseFile) {
   const decision = caseFile.decision || "这个决定"
+  const focusQuestion = caseFile.focusQuestion || ""
   const reason = caseFile.reason || "目前只有主观判断"
   const constraint = caseFile.constraint || "时间、金钱和机会成本"
   return [
@@ -24,7 +26,7 @@ function buildDemoWitnesses(caseFile: CaseFile) {
       tag: "事实核对员",
       role: "经历核对",
       quote: `你把「${reason}」当作成立理由。质询时要先分清：它是已经发生的事实，还是尚未验证的判断？`,
-      content: `本案决定是「${decision}」。当前最依赖的理由是「${reason}」。请帮助用户识别其中可观察的事实、主观推测和仍缺少的证据。`,
+      content: `本案决定是「${decision}」。${focusQuestion ? `用户最想知道「${focusQuestion}」。` : ""}当前最依赖的理由是「${reason}」。请优先围绕用户关心的问题识别可观察的事实、主观推测和仍缺少的证据。`,
       sourceUrl: "",
       title: "机制演示",
       isDemo: true,
@@ -34,7 +36,7 @@ function buildDemoWitnesses(caseFile: CaseFile) {
       tag: "边界核对员",
       role: "风险核对",
       quote: `你设置的底线是「${constraint}」。真正要审的不是风险存不存在，而是哪种信号出现时必须停止。`,
-      content: `本案决定是「${decision}」，限制条件是「${constraint}」。请围绕不可逆代价、早期风险信号和结论不适用的情况回答。`,
+      content: `本案决定是「${decision}」，限制条件是「${constraint}」。${focusQuestion ? `用户最想知道「${focusQuestion}」。` : ""}请围绕用户关心的问题、不可逆代价、早期风险信号和结论不适用的情况回答。`,
       sourceUrl: "",
       title: "机制演示",
       isDemo: true,
@@ -44,7 +46,7 @@ function buildDemoWitnesses(caseFile: CaseFile) {
       tag: "实验核对员",
       role: "行动核对",
       quote: `如果暂时无法证明「${decision}」一定正确，就先设计一个低成本、能推翻它的实验，而不是继续搜集支持意见。`,
-      content: `本案决定是「${decision}」。请把讨论转成一个周期短、成本低、结果可观察的验证动作，并说明通过和停止的阈值。`,
+      content: `本案决定是「${decision}」。${focusQuestion ? `用户最想知道「${focusQuestion}」。` : ""}请优先设计能回答用户关心问题的短周期、低成本、可观察验证动作，并说明通过和停止的阈值。`,
       sourceUrl: "",
       title: "机制演示",
       isDemo: true,
@@ -54,7 +56,7 @@ function buildDemoWitnesses(caseFile: CaseFile) {
       tag: "边界核对员",
       role: "边界核对",
       quote: `「${reason}」可能只在特定人群、时间或预算下成立。先写下它不成立的边界。`,
-      content: `本案决定是「${decision}」。请说明这条核心理由在哪些人群、资源和时间条件下可能失效。`,
+      content: `本案决定是「${decision}」。${focusQuestion ? `用户最想知道「${focusQuestion}」。` : ""}请说明这条核心理由在哪些人群、资源和时间条件下可能失效。`,
       sourceUrl: "",
       title: "机制演示 · 边界",
       isDemo: true,
@@ -64,7 +66,7 @@ function buildDemoWitnesses(caseFile: CaseFile) {
       tag: "反例核对员",
       role: "反例核对",
       quote: `如果现有判断是「${reason}」，先主动寻找一个相反案例，看看它会怎样推翻当前结论。`,
-      content: `本案决定是「${decision}」。请给出一个与当前理由相反的事实方向，并说明它何时会改变决策。`,
+      content: `本案决定是「${decision}」。${focusQuestion ? `用户最想知道「${focusQuestion}」。` : ""}请给出一个与当前理由相反的事实方向，并说明它何时会改变决策。`,
       sourceUrl: "",
       title: "机制演示 · 反例",
       isDemo: true,
