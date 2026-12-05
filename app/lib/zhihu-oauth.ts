@@ -8,6 +8,7 @@ export const ZHIHU_COLLECTIONS_URL = "https://developer.zhihu.com/api/v1/user/co
 const AUTHORIZE_URL = "https://openapi.zhihu.com/authorize"
 const ACCESS_TOKEN_URL = "https://openapi.zhihu.com/access_token"
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 8
+const AUTHORIZATION_MAX_AGE_MS = 10 * 60 * 1000
 
 export type ZhihuOAuthError = {
   code: string
@@ -19,6 +20,7 @@ export type ZhihuOAuthSession = {
   token: string | null
   expiresAt: number | null
   state: string | null
+  stateExpiresAt: number
   stateVerified: boolean | null
   returnTo: string
   error: ZhihuOAuthError | null
@@ -79,6 +81,7 @@ function newSession(id: string): ZhihuOAuthSession {
     token: null,
     expiresAt: null,
     state: null,
+    stateExpiresAt: 0,
     stateVerified: null,
     returnTo: "/hearing",
     error: null,
@@ -92,16 +95,6 @@ function forwardedProtocol(request: NextRequest) {
     .trim()
     .toLowerCase()
     .replace(/:$/, "")
-}
-
-function forwardedHostname(request: NextRequest) {
-  const forwardedHost = request.headers.get("x-forwarded-host") || request.headers.get("host") || request.nextUrl.host
-  const firstHost = forwardedHost.split(",")[0].trim()
-  try {
-    return new URL(`https://${firstHost}`).hostname.toLowerCase()
-  } catch {
-    return request.nextUrl.hostname.toLowerCase()
-  }
 }
 
 export function isLocalHostname(hostname: string) {
@@ -119,21 +112,27 @@ function isPublicCallbackUrl(value: string) {
     return url.protocol === "https:"
       && !isLocalHostname(url.hostname)
       && url.pathname === "/auth/callback"
+      && !url.username && !url.password && !url.search && !url.hash
   } catch {
     return false
   }
 }
 
 export function isPublicHttpsRequest(request: NextRequest) {
-  if (forwardedProtocol(request) !== "https") return false
-  const requestHostname = forwardedHostname(request)
-  if (!isLocalHostname(requestHostname)) return true
-  try {
-    const configuredHostname = new URL(String(process.env.ZHIHU_OAUTH_REDIRECT_URI || "")).hostname
-    return Boolean(configuredHostname) && !isLocalHostname(configuredHostname)
-  } catch {
-    return false
-  }
+  const { callbackConfigured, redirectUri } = getZhihuOAuthSettings()
+  if (!callbackConfigured) return false
+  const publicHost = new URL(redirectUri).host
+  const requestHosts = [
+    request.nextUrl.host,
+    request.headers.get("host"),
+    request.headers.get("x-forwarded-host")?.split(",")[0],
+  ]
+  if (!requestHosts.some((host) => host?.trim().toLowerCase() === publicHost)) return false
+
+  // EdgeOne terminates HTTPS before forwarding to Next.js. Production must
+  // enforce HTTPS at ingress for the configured callback host.
+  return request.nextUrl.protocol === "https:" || forwardedProtocol(request) === "https"
+    || process.env.NODE_ENV === "production"
 }
 
 export function oauthCookieIsSecure(request: NextRequest) {
@@ -202,14 +201,6 @@ export async function deleteZhihuOAuthSession() {
   cookieStore.delete(ZHIHU_OAUTH_COOKIE)
 }
 
-export function clearZhihuOAuthSession(session: ZhihuOAuthSession) {
-  session.token = null
-  session.expiresAt = null
-  session.state = null
-  session.stateVerified = null
-  session.error = null
-}
-
 export function setZhihuOAuthError(session: ZhihuOAuthSession, code: string, message: string) {
   session.error = {
     code: String(code).slice(0, 60),
@@ -231,20 +222,20 @@ export function getAuthorizedZhihuToken(session: ZhihuOAuthSession | null) {
 export function createZhihuOAuthState(session: ZhihuOAuthSession) {
   const state = randomBytes(24).toString("base64url")
   session.state = state
+  session.stateExpiresAt = Date.now() + AUTHORIZATION_MAX_AGE_MS
   return state
 }
 
 export function verifyZhihuOAuthState(session: ZhihuOAuthSession, returnedState: string | null) {
-  if (!returnedState) {
-    session.stateVerified = false
-    session.state = null
-    return { ok: true, verified: false }
-  }
   const expected = session.state
+  const expiresAt = session.stateExpiresAt
   session.state = null
-  if (!expected) {
-    session.stateVerified = false
+  session.stateExpiresAt = 0
+  if (!expected || expiresAt <= Date.now()) {
     return { ok: false, verified: false }
+  }
+  if (!returnedState) {
+    return { ok: true, verified: false }
   }
   const left = Buffer.from(expected)
   const right = Buffer.from(returnedState)
@@ -404,5 +395,8 @@ export async function fetchAuthorizedZhihuCollections(token: string, limit = 30)
       ? record.data as Record<string, unknown>
       : null
   const rawItems = data?.Items ?? data?.items
-  return Array.isArray(rawItems) ? rawItems : []
+  if (!Array.isArray(rawItems)) {
+    throw new ZhihuOAuthFlowError("COLLECTIONS_INVALID_RESPONSE", "知乎收藏接口没有返回收藏列表，请稍后再试。")
+  }
+  return rawItems
 }

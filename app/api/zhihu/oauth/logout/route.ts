@@ -1,8 +1,7 @@
-import { NextResponse, type NextRequest } from "next/server"
-import { deleteZhihuOAuthSession, getOrCreateZhihuOAuthSession } from "../../../../lib/zhihu-oauth"
+import { NextResponse } from "next/server"
+import { deleteZhihuOAuthSession } from "../../../../lib/zhihu-oauth"
 
-export async function POST(request: NextRequest) {
-  await getOrCreateZhihuOAuthSession(request)
+export async function POST() {
   await deleteZhihuOAuthSession()
   return NextResponse.json({ ok: true }, {
     headers: {

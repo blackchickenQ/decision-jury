@@ -127,17 +127,24 @@ export async function POST(req: Request) {
     const raw = result ? String(result.data?.choices?.[0]?.message?.content || "") : ""
     const parsed = extractJsonObject(raw)
     const results = Array.isArray(parsed?.results) ? parsed?.results : null
+    const candidateIndices = new Set(candidates.map(({ index }) => index))
+    const reviewed = new Set<number>()
     if (results) {
       for (const entry of results) {
         if (!entry || typeof entry !== "object") continue
         const record = entry as Record<string, unknown>
-        const index = Number(record.index)
-        if (!Number.isInteger(index)) continue
-        const stance = record.stance === "反对" || record.stance === "支持" || record.stance === "中立"
-          ? record.stance as "支持" | "反对" | "中立"
-          : "中立"
-        stanceMap.set(index, { stance, reason: String(record.reason || "").slice(0, 40) })
+        const { index, relevant, stance, reason } = record
+        if (typeof index !== "number" || !candidateIndices.has(index) || reviewed.has(index)) continue
+        if (relevant === false) {
+          reviewed.add(index)
+        } else if (relevant === true && (stance === "反对" || stance === "支持" || stance === "中立")) {
+          reviewed.add(index)
+          stanceMap.set(index, { stance, reason: String(reason || "").slice(0, 40) })
+        }
       }
+    }
+    if (reviewed.size !== candidates.length) {
+      return Response.json({ error: "已读取近期收藏，但 AI 暂未完成相关性审查，请稍后重试。" }, { status: 502 })
     }
   }
 

@@ -20,10 +20,7 @@ function noStore(response: NextResponse) {
 export async function GET(request: NextRequest) {
   const session = await getOrCreateZhihuOAuthSession(request)
   session.returnTo = safeHearingReturnTo(request.nextUrl.searchParams.get("returnTo"))
-  session.token = null
-  session.expiresAt = null
   session.error = null
-  session.stateVerified = null
 
   const settings = getZhihuOAuthSettings()
   if (!settings.configured) {

@@ -180,9 +180,10 @@ function HearingPageContent() {
   const notesCloseTimer = useRef<number | null>(null)
   const oauthResult = searchParams.get("oauth")
   const shouldAutoSubmitEvidence = oauthResult === "success" && searchParams.get("evidence") === "1"
+  const oauthSessionLost = oauthResult === "success" && zhihuOAuthStatus?.authorized === false
   const oauthErrorMessage = oauthResult === "error"
     ? zhihuOAuthStatus?.error?.message || "知乎账号连接未完成，请重新尝试。"
-    : ""
+    : oauthSessionLost ? "知乎授权已返回，但未能恢复连接，请重新授权后再提交收藏。" : ""
 
   useEffect(() => () => {
     if (notesCloseTimer.current) window.clearTimeout(notesCloseTimer.current)
@@ -938,20 +939,21 @@ function HearingPageContent() {
 
   useEffect(() => {
     if (!shouldAutoSubmitEvidence || evidenceAutoStarted.current) return
-    if (loading || !witnesses.length || !zhihuOAuthStatus?.authorized) return
-    evidenceAutoStarted.current = true
+    if (loading || !caseFile.decision || !zhihuOAuthStatus?.authorized) return
+    if (evidenceBusy || prosecutorBusy || isTyping || isGenerating) return
     const params = new URLSearchParams(searchParams.toString())
     params.delete("oauth")
     params.delete("evidence")
     const query = params.toString()
     const timer = window.setTimeout(() => {
+      evidenceAutoStarted.current = true
       void submitEvidence()
       router.replace(`${window.location.pathname}${query ? `?${query}` : ""}`)
     }, 0)
     return () => window.clearTimeout(timer)
     // 授权回到庭审页后只自动执行一次；后续提交由用户主动触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shouldAutoSubmitEvidence, loading, witnesses.length, zhihuOAuthStatus?.authorized])
+  }, [shouldAutoSubmitEvidence, loading, caseFile.decision, zhihuOAuthStatus?.authorized, evidenceBusy, prosecutorBusy, isTyping, isGenerating])
 
   const cancelCurrentRequest = () => {
     requestController.current?.abort()
@@ -1223,7 +1225,7 @@ function HearingPageContent() {
               type="button"
               onClick={() => {
                 setError("")
-                if (oauthResult === "error") {
+                if (oauthErrorMessage) {
                   const params = new URLSearchParams(searchParams.toString())
                   params.delete("oauth")
                   params.delete("evidence")
