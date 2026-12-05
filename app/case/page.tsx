@@ -2,18 +2,32 @@
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import LiuKanshan from "../liu-kanshan"
 import { MODES, type Mode } from "./shared"
 
 export default function CaseSelectPage() {
   const router = useRouter()
   const [chosen, setChosen] = useState<Mode | null>(null)
+  const navigationTimer = useRef<number | null>(null)
+
+  useLayoutEffect(() => {
+    return () => {
+      if (navigationTimer.current !== null) {
+        window.clearTimeout(navigationTimer.current)
+        navigationTimer.current = null
+      }
+      setChosen(null)
+    }
+  }, [])
 
   const chooseMode = (mode: Mode) => {
     if (chosen) return
     setChosen(mode)
-    window.setTimeout(() => router.push(`/case/${mode}`), 480)
+    navigationTimer.current = window.setTimeout(() => {
+      navigationTimer.current = null
+      router.push(`/case/${mode}`)
+    }, 480)
   }
 
   return (

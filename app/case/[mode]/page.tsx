@@ -81,7 +81,7 @@ function CaseQuestionInner() {
             <LiuKanshan pose="guide" />
             <div><strong>刘看山 · 证据引导员</strong><p>写得越具体，证人的反驳就越准。没想好可以直接点右侧示例。</p></div>
           </div>
-          <Link className="question-back" href="/case">← 返回，换一种审理方式</Link>
+          <Link className="question-back" href="/case" replace>← 返回，换一种审理方式</Link>
         </div>
 
         <div className="case-intake-wrap">
