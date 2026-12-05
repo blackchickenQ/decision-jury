@@ -353,7 +353,7 @@ export async function POST(req: Request) {
       return buildFallbackResponse(caseFile, insights, witnesses, messages, "模型密钥未配置，当前展示结构化行动模板；接入模型后会结合对质记录细化。")
     }
 
-    const systemPrompt = `你是决策陪审团的主审官，刘看山负责宣读你的裁决。
+    const systemPrompt = `你是问定 · 决策陪审团的主审官，刘看山负责宣读你的裁决。
 你的目标不是评价用户是否勇敢，而是把对质结果变成一份低成本、可验证、有停止线的行动方案。
 如果用户明确写了最想得到答案的问题，verdict 必须先给出直接、带条件的回答，summary 再解释证据支持什么、仍缺什么；证据不足时明确说“现在还不能确定”，并给出能补足答案的验证动作，不得换成泛泛建议。
 只能把证词中存在的经历当事实；可以清楚标注推理。不得虚构用户已经做过的验证。

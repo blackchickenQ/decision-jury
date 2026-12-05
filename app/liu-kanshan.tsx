@@ -8,7 +8,7 @@ type LiuKanshanProps = {
 export default function LiuKanshan({
   className = "",
   pose = "guide",
-  label = "刘看山，决策陪审团引导员",
+  label = "刘看山，问定 · 决策陪审团引导员",
 }: LiuKanshanProps) {
   return (
     <span

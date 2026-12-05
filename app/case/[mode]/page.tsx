@@ -65,9 +65,9 @@ function CaseQuestionInner() {
   return (
     <main className="home-shell">
       <header className="site-header">
-        <Link className="brand" href="/start" aria-label="决策陪审团首页">
-          <span className="brand-mark">决</span>
-          <span>决策陪审团<small>DECISION JURY</small></span>
+        <Link className="brand" href="/start" aria-label="问定 · 决策陪审团首页">
+          <span className="brand-mark">问</span>
+          <span>问定 · 决策陪审团<small>DECISION JURY</small></span>
         </Link>
         <div className="header-meta"><span>知乎黑客松 S3</span><span>数字伙伴实验室</span></div>
       </header>
@@ -151,7 +151,7 @@ function CaseQuestionInner() {
         </div>
       </section>
 
-      <footer className="site-footer"><span>决策陪审团 · 让经验接受追问，让选择回到你手中</span><span>公开回答重构角色，不冒充原作者，不构成专业建议</span></footer>
+      <footer className="site-footer"><span>问定 · 决策陪审团 · 让经验接受追问，让选择回到你手中</span><span>公开回答重构角色，不冒充原作者，不构成专业建议</span></footer>
     </main>
   )
 }

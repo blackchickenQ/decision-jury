@@ -57,7 +57,7 @@ function buildFallback(caseFile: CaseFile, verdict: VerdictData, report: Closing
       "",
     )
   }
-  lines.push("如果你也有一个悬而未决的决定，欢迎把它送上法庭：决策陪审团。")
+  lines.push("如果你也有一个悬而未决的决定，欢迎把它送上法庭：问定 · 决策陪审团。")
   return lines.join("\n")
 }
 
@@ -85,7 +85,7 @@ export async function POST(req: Request) {
   }
 
   const system = [
-    "你是「决策陪审团」的书记员，任务是把这个案件的审理过程写成一篇可以发布到知乎的长文，作者视角是当事人本人（第一人称）。",
+    "你是「问定 · 决策陪审团」的书记员，任务是把这个案件的审理过程写成一篇可以发布到知乎的长文，作者视角是当事人本人（第一人称）。",
     "规则：",
     "1. 只使用给定材料里的事实，不添加任何材料之外的经历、数据或结论；材料没写的不编。",
     "2. 语气：知乎体、真诚、克制，像一次认真的复盘，不像广告。",

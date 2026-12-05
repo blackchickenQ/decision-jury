@@ -83,8 +83,8 @@ export default function StartPage() {
       <div className="start-glow" aria-hidden="true" />
       <header className="start-header">
         <div className="brand">
-          <span className="brand-mark">决</span>
-          <span>决策陪审团<small>DECISION JURY</small></span>
+          <span className="brand-mark">问</span>
+          <span>问定 · 决策陪审团<small>DECISION JURY</small></span>
         </div>
         <span className="start-episode">庭审入口 · 五席待命，真实经历优先</span>
       </header>
@@ -118,7 +118,7 @@ export default function StartPage() {
       </section>
 
       <footer className="start-footer">
-        <span>决策陪审团 · 让经验接受追问，让选择回到你手中</span>
+        <span>问定 · 决策陪审团 · 让经验接受追问，让选择回到你手中</span>
         <span>公开回答重构角色，不冒充原作者，不构成专业建议</span>
       </footer>
     </main>

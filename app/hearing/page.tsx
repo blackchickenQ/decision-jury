@@ -999,7 +999,7 @@ function HearingPageContent() {
         </div>
       )}
       <header className="jury-header">
-        <Link className="brand" href="/start"><span className="brand-mark">决</span><span>决策陪审团<small>HEARING ROOM</small></span></Link>
+        <Link className="brand" href="/start"><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>HEARING ROOM</small></span></Link>
         <div className="hearing-status"><span className="live-dot" />{MODE_NAMES[caseFile.mode]}审理中</div>
         <Link className="text-link" href="/case">修改决定</Link>
       </header>

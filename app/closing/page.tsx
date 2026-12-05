@@ -114,7 +114,7 @@ function ClosingPageContent() {
   return (
     <main className="closing-shell">
       <header className="closing-header no-print">
-        <Link className="brand" href="/start"><span className="brand-mark">决</span><span>决策陪审团<small>CLOSING REPORT</small></span></Link>
+        <Link className="brand" href="/start"><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>CLOSING REPORT</small></span></Link>
         <Link className="text-link" href="/start">回到首页</Link>
       </header>
 
@@ -131,7 +131,7 @@ function ClosingPageContent() {
 
       {record && (
         <article className="closing-document">
-          <div className="closing-topline"><span>DECISION JURY · 结案报告</span><span>立案 {formatDate(record.createdAt)} · 约定复盘 {formatDate(record.reviewAt)}</span></div>
+          <div className="closing-topline"><span>问定 · DECISION JURY · 结案报告</span><span>立案 {formatDate(record.createdAt)} · 约定复盘 {formatDate(record.reviewAt)}</span></div>
           <section className="closing-hero">
             <div className="closing-heading">
               <span className="file-kicker">THE CASE IS NOW CLOSED</span>

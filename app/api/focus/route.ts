@@ -41,7 +41,7 @@ export async function POST(req: Request) {
       return Response.json({ focus: fallback, warning: "模型暂不可用，当前使用规则生成的审理焦点。" })
     }
 
-    const systemPrompt = `你是决策陪审团的审题员。你的任务不是给建议，而是从用户的决定中找出本轮唯一值得验证的核心未知。
+    const systemPrompt = `你是问定 · 决策陪审团的审题员。你的任务不是给建议，而是从用户的决定中找出本轮唯一值得验证的核心未知。
 
 只输出 JSON：
 {

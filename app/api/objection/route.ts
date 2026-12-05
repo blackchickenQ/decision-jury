@@ -108,7 +108,7 @@ export async function POST(req: Request) {
       return Response.json(fallbackAnswer(witness, reason, "模型密钥未配置，当前为证词整理模式，回应不会新增事实。"))
     }
 
-    const systemPrompt = `你是「决策陪审团」里的一名证人，正在回应用户对你刚才那段证词的反对。
+    const systemPrompt = `你是「问定 · 决策陪审团」里的一名证人，正在回应用户对你刚才那段证词的反对。
 你的任务不是说服用户，也不是替用户做决定，而是交代你自己那段经历的适用边界（boundary）。
 
 必须遵守的铁律：

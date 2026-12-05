@@ -143,7 +143,7 @@ function VerdictPageContent() {
 
   const copyVerdict = async () => {
     if (!verdict) return
-    const text = `【决策陪审团 · 7 天实验卡】\n决定：${caseFile.decision || "未填写"}\n我最想知道：${caseFile.focusQuestion || verdict.coreUnknown || "未填写"}\n裁决：${verdict.verdict}\n回答与依据：${verdict.summary}\n最大风险：${verdict.deathCause}\n7 天实验：${verdict.action}\n通过指标：${verdict.successMetric}\n停止条件：${verdict.stopCondition}\n达到：${verdict.branches?.ifPass || "未填写"}\n中间：${verdict.branches?.ifMixed || "未填写"}\n失败：${verdict.branches?.ifFail || "未填写"}\n复盘：${reviewDate}`
+    const text = `【问定 · 决策陪审团 · 7 天实验卡】\n决定：${caseFile.decision || "未填写"}\n我最想知道：${caseFile.focusQuestion || verdict.coreUnknown || "未填写"}\n裁决：${verdict.verdict}\n回答与依据：${verdict.summary}\n最大风险：${verdict.deathCause}\n7 天实验：${verdict.action}\n通过指标：${verdict.successMetric}\n停止条件：${verdict.stopCondition}\n达到：${verdict.branches?.ifPass || "未填写"}\n中间：${verdict.branches?.ifMixed || "未填写"}\n失败：${verdict.branches?.ifFail || "未填写"}\n复盘：${reviewDate}`
     try {
       await navigator.clipboard.writeText(text)
       setCopyStatus("裁决摘要已复制")
@@ -192,13 +192,13 @@ function VerdictPageContent() {
         </div>
       )}
       <header className="verdict-header no-print">
-        <Link className="brand" href="/start"><span className="brand-mark">决</span><span>决策陪审团<small>ACTION VERDICT</small></span></Link>
+        <Link className="brand" href="/start"><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>ACTION VERDICT</small></span></Link>
         <div><button type="button" onClick={() => void copyVerdict()}>复制摘要</button><ExportArticle caseFile={caseFile as unknown as Record<string, unknown>} verdict={(verdict || {}) as unknown as Record<string, unknown>} witnesses={witnesses} insights={insights} label="导出知乎体长文" /><button type="button" onClick={() => window.print()}>打印 / 保存</button></div>
       </header>
       {copyStatus && <div className="copy-status no-print">{copyStatus}</div>}
 
       <article className="verdict-document">
-        <div className="verdict-topline"><span>DECISION JURY · 行动裁决书</span><span>{reviewDate}</span></div>
+        <div className="verdict-topline"><span>问定 · DECISION JURY · 行动裁决书</span><span>{reviewDate}</span></div>
         <section className="verdict-hero">
           <div className="verdict-heading"><span className="file-kicker">THE COURT HAS REACHED A VERDICT</span><h1>{verdict?.verdict || "正在整理裁决……"}</h1><p>{verdict?.summary || "正在读取本案证据与看山笔记。"}</p></div>
           <div className="verdict-mascot"><LiuKanshan pose="verdict" /><span>刘看山<br />证据引导员</span></div>
@@ -369,7 +369,7 @@ function VerdictPageContent() {
           </div>
         </details>
 
-        <footer className="document-footer"><span>本裁决基于公开回答重构角色与用户输入生成，不冒充原作者，不构成医疗、法律或投资建议。</span><span>决策陪审团 · 先开庭，再决定</span></footer>
+        <footer className="document-footer"><span>本裁决基于公开回答重构角色与用户输入生成，不冒充原作者，不构成医疗、法律或投资建议。</span><span>问定 · 决策陪审团 · 先开庭，再决定</span></footer>
       </article>
 
       <div className="verdict-review-cta no-print">
