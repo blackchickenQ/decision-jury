@@ -1,14 +1,14 @@
 "use client"
 
 import Link from "next/link"
-import { Suspense, useEffect, useState } from "react"
+import { Suspense, startTransition, useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
 import WitnessAvatar from "../witness-avatars"
 import { addReview, getReviewFor, formatDate } from "../review"
 import ExportArticle from "../export-article"
 import Onboarding from "../onboarding"
-import { ensureJuryStateVersion } from "../jury-state"
+import { clearJuryResults, ensureJuryStateVersion } from "../jury-state"
 import { prefersReducedMotion } from "../motion"
 
 type Witness = { name: string; tag: string; quote: string; sourceUrl?: string; role?: string; isDemo?: boolean }
@@ -192,7 +192,7 @@ function VerdictPageContent() {
         </div>
       )}
       <header className="verdict-header no-print">
-        <Link className="brand" href="/start"><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>ACTION VERDICT</small></span></Link>
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>ACTION VERDICT</small></span></Link>
         <div><button type="button" onClick={() => void copyVerdict()}>复制摘要</button><ExportArticle caseFile={caseFile as unknown as Record<string, unknown>} verdict={(verdict || {}) as unknown as Record<string, unknown>} witnesses={witnesses} insights={insights} label="导出知乎体长文" /><button type="button" onClick={() => window.print()}>打印 / 保存</button></div>
       </header>
       {copyStatus && <div className="copy-status no-print">{copyStatus}</div>}
@@ -383,7 +383,7 @@ function VerdictPageContent() {
         </button>
       </div>
 
-      <div className="verdict-actions no-print"><Link href="/jury">← 返回对质</Link><Link className="new-case" href="/case">审理新决定 →</Link></div>
+      <div className="verdict-actions no-print"><Link href="/jury" transitionTypes={["nav-back"]}>← 返回对质</Link><button className="new-case" type="button" onClick={() => { clearJuryResults(); startTransition(() => { router.replace("/case") }) }}>审理新决定 →</button></div>
     </main>
   )
 }

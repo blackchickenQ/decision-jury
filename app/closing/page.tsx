@@ -114,8 +114,8 @@ function ClosingPageContent() {
   return (
     <main className="closing-shell">
       <header className="closing-header no-print">
-        <Link className="brand" href="/start"><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>CLOSING REPORT</small></span></Link>
-        <Link className="text-link" href="/start">回到首页</Link>
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>CLOSING REPORT</small></span></Link>
+        <Link className="text-link" href="/start" transitionTypes={["nav-back"]}>回到首页</Link>
       </header>
 
       {ready && !record && (
@@ -124,7 +124,7 @@ function ClosingPageContent() {
           <div>
             <h1>当前没有待结案的卷宗</h1>
             <p>结案报告属于「14 天复盘约定」的最后一环：先在一桩案子里走完立案 → 对质 → 裁决，并在裁决页加入复盘约定，到期后这里会有你的卷宗。</p>
-            <Link className="closing-empty-cta" href="/case">去审理一个决定 →</Link>
+            <Link className="closing-empty-cta" href="/case" transitionTypes={["nav-forward"]}>去审理一个决定 →</Link>
           </div>
         </section>
       )}
@@ -162,7 +162,7 @@ function ClosingPageContent() {
                   report={report as unknown as Record<string, unknown>}
                   label="把这场庭审写回知乎 →"
                 />
-                <Link className="closing-new" href="/case">审理下一个决定 →</Link>
+                <Link className="closing-new" href="/case" transitionTypes={["nav-forward"]}>审理下一个决定 →</Link>
               </div>
             </>
           ) : (

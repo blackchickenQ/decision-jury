@@ -1,7 +1,7 @@
 "use client"
 
 import { useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
+import { startTransition, useEffect, useRef, useState } from "react"
 import LiuKanshan from "../liu-kanshan"
 import WitnessAvatar from "../witness-avatars"
 import { getDueReview, formatDate, type ReviewRecord } from "../review"
@@ -24,22 +24,31 @@ export default function StartPage() {
   const router = useRouter()
   const [entering, setEntering] = useState(false)
   const [dueReview, setDueReview] = useState<ReviewRecord | null>(null)
+  const navigationTimer = useRef<number | null>(null)
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDueReview(getDueReview()), 0)
-    return () => window.clearTimeout(timer)
+    return () => {
+      window.clearTimeout(timer)
+      if (navigationTimer.current !== null) window.clearTimeout(navigationTimer.current)
+    }
   }, [])
 
   const goClosing = () => {
     if (!dueReview) return
-    router.push(`/closing?id=${dueReview.id}`)
+    startTransition(() => {
+      router.push(`/closing?id=${dueReview.id}`)
+    })
   }
 
   const enterJury = () => {
     if (entering) return
     setEntering(true)
-    window.setTimeout(() => {
-      router.push("/case")
+    navigationTimer.current = window.setTimeout(() => {
+      navigationTimer.current = null
+      startTransition(() => {
+        router.push("/case")
+      })
     }, 600)
   }
 
@@ -51,7 +60,12 @@ export default function StartPage() {
     localStorage.setItem("jury_reason", DEMO_CASE.reason)
     clearJuryResults()
     markJuryStateVersion()
-    router.push(`/jury?case=${Date.now()}`)
+    navigationTimer.current = window.setTimeout(() => {
+      navigationTimer.current = null
+      startTransition(() => {
+        router.push(`/jury?case=${Date.now()}`)
+      })
+    }, 420)
   }
 
   return (

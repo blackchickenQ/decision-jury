@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { startTransition } from "react"
 import { useLayoutEffect, useRef, useState } from "react"
 import LiuKanshan from "../liu-kanshan"
 import { MODES, type Mode } from "./shared"
@@ -26,14 +27,16 @@ export default function CaseSelectPage() {
     setChosen(mode)
     navigationTimer.current = window.setTimeout(() => {
       navigationTimer.current = null
-      router.push(`/case/${mode}`)
+      startTransition(() => {
+        router.push(`/case/${mode}`)
+      })
     }, 480)
   }
 
   return (
     <main className="home-shell select-shell">
       <header className="site-header">
-        <Link className="brand" href="/start" aria-label="问定 · 决策陪审团首页">
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]} aria-label="问定 · 决策陪审团首页">
           <span className="brand-mark">问</span>
           <span>问定 · 决策陪审团<small>DECISION JURY</small></span>
         </Link>
@@ -86,7 +89,7 @@ export default function CaseSelectPage() {
             ))}
           </div>
 
-          <Link className="select-back" href="/start">← 返回主界面</Link>
+          <Link className="select-back" href="/start" transitionTypes={["nav-back"]}>← 返回主界面</Link>
         </div>
       </section>
 

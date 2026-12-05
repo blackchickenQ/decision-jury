@@ -1,8 +1,14 @@
-// 当事人证物：读取密钥持有者知乎账号的近期收藏，
+// 当事人证物：读取当前知乎 OAuth 用户授权的近期公开收藏，
 // 判断其中与本案相关的内容对当事人立场的支持/反对倾向，
-// 输出确认偏误检测结果。收藏属于本人数据接口，无需 OAuth，
-// 但注意：读到的永远是密钥持有者的收藏（演示时即开发者本人账号）。
-const ZHIHU_COLLECTIONS_URL = "https://developer.zhihu.com/api/v1/user/collections"
+// 输出确认偏误检测结果。OAuth Token 只保存在服务端内存，
+// 不会返回浏览器，也不会静默降级成开发者账号的数据。
+import {
+  fetchAuthorizedZhihuCollections,
+  getAuthorizedZhihuToken,
+  getZhihuOAuthSession,
+  setZhihuOAuthError,
+  ZhihuOAuthFlowError,
+} from "../../lib/zhihu-oauth"
 import { callChatJson, extractJsonObject } from "../llm"
 
 type CaseFile = { mode?: string; decision?: string; reason?: string; constraint?: string }
@@ -20,7 +26,8 @@ function normalizeItems(raw: unknown): CollectionItem[] {
     const title = String(item.Title || item.title || item.QuestionTitle || item.question_title || "").trim()
     const url = String(item.Url || item.url || item.ContentUrl || item.content_url || item.Link || "").trim()
     const excerpt = String(
-      item.Excerpt || item.excerpt || item.ContentText || item.content_text || item.Content || item.content || item.AnswerText || "",
+      item.Summary || item.summary || item.Excerpt || item.excerpt || item.ContentText || item.content_text
+        || item.Content || item.content || item.AnswerText || "",
     ).replace(/\s+/g, " ").trim()
     return { title, url, excerpt }
   }).filter((item) => item.title || item.excerpt)
@@ -37,41 +44,41 @@ export async function POST(req: Request) {
   const decision = String(caseFile.decision || "").trim()
   if (!decision) return Response.json({ error: "缺少本案决定，无法提交证物" }, { status: 400 })
 
-  const secret = process.env.ZHIHU_ACCESS_SECRET
-  if (!secret) {
-    return Response.json({ error: "未配置知乎密钥，本次无法读取收藏证物" }, { status: 503 })
+  const session = await getZhihuOAuthSession()
+  const oauthToken = getAuthorizedZhihuToken(session)
+  if (!session || !oauthToken) {
+    return Response.json({
+      error: session?.error?.message || "请先连接知乎账号，才能读取你自己的收藏证物。",
+      oauthRequired: true,
+      authorizationUrl: "/api/zhihu/oauth/start",
+    }, { status: 401 })
   }
 
   let items: CollectionItem[] = []
   try {
-    const url = new URL(ZHIHU_COLLECTIONS_URL)
-    url.searchParams.set("Limit", "30")
-    const response = await fetch(url.toString(), {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${secret}`,
-        "X-Request-Timestamp": Math.floor(Date.now() / 1000).toString(),
-      },
-      signal: AbortSignal.timeout(20000),
-    })
-    if (!response.ok) {
-      return Response.json({ error: "知乎收藏接口暂时不可用，本次无法提交证物" }, { status: 502 })
+    items = normalizeItems(await fetchAuthorizedZhihuCollections(oauthToken))
+  } catch (error) {
+    if (error instanceof ZhihuOAuthFlowError) {
+      if (error.code === "AUTHORIZATION_REQUIRED" || error.code === "TOKEN_EXPIRED") {
+        session.token = null
+        session.expiresAt = null
+        setZhihuOAuthError(session, error.code, error.message)
+      }
+      return Response.json({
+        error: error.message,
+        oauthRequired: error.status === 401,
+        authorizationUrl: error.status === 401 ? "/api/zhihu/oauth/start" : undefined,
+      }, { status: error.status })
     }
-    const data = await response.json()
-    const code = data.Code ?? data.code
-    if (code !== undefined && code !== 0) {
-      return Response.json({ error: `知乎收藏接口返回状态 ${code}，本次无法提交证物` }, { status: 502 })
-    }
-    items = normalizeItems(data.Data?.Items ?? data.data?.items)
-  } catch {
-    return Response.json({ error: "读取收藏证物的网络请求失败，请稍后再试" }, { status: 502 })
+    return Response.json({ error: "读取收藏证物时发生未知错误，请稍后再试" }, { status: 502 })
   }
 
   if (!items.length) {
     return Response.json({
       items: [],
-      biasSummary: "该账号当前没有可读取的收藏。先在知乎收藏几篇与这个决定相关的回答，再来提交证物。",
+      biasSummary: "你授权的知乎账号当前没有可读取的近期公开收藏。先在知乎收藏几篇与这个决定相关的回答，再来提交证物。",
       relevantCount: 0,
+      sourceNote: "已读取当前授权知乎用户的近期公开收藏。",
     })
   }
 
@@ -161,6 +168,6 @@ export async function POST(req: Request) {
     })),
     biasSummary,
     relevantCount: relevant.length,
-    sourceNote: "读取的是密钥持有者账号的知乎收藏；接入 OAuth 后可读取每位当事人自己的收藏。",
+    sourceNote: "已读取当前授权知乎用户的近期公开收藏；令牌仅保存在本站后端内存。",
   })
 }

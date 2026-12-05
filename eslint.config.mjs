@@ -11,6 +11,8 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    "zhihu-hackathon-skill-unpacked/**",
+    "zhihu-hackathon-skill_v2026s2.zip",
     "next-env.d.ts",
   ]),
 ]);

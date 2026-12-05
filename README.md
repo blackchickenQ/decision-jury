@@ -11,6 +11,12 @@
 
 打开后可以选择「开始陪审」填写自己的决定，或点「先跳过 · 直接体验演示案件」快速走完庭审。
 
+## 作品提交材料
+
+- [产品说明计划书](docs/产品说明计划书.md)：用于黑客松项目广场作品提交与三方应用 OAuth 申请。
+- [项目详细介绍](项目详细介绍.md)：面向评委、新队友和部署维护人员的完整说明。
+- 项目 ICON：[public/project-icon.png](public/project-icon.png)：1024 × 1024 PNG，约 210 KB，可用于作品列表展示。
+
 ## 一句话说明
 
 用户输入一个正在纠结的决定和如愿以偿想知道的问题，系统从知乎公开回答中请出不同经历背景的证人。证人同题作答、接受追问和反对；刘看山把可用证据整理成笔记，最后生成一张可核对、可执行、可复盘的行动裁决。
@@ -45,7 +51,7 @@
   → 检索知乎真实经历，组成五席证人（经历者 / 风险核对 / 行动核对 / 边界核对 / 反例核对）
   → 把用户问题原样交给全部证人，同题并行作证
   → 证据追问、适用性异议、行动追问，可继续追问
-  → 当庭反对、传唤反方检察官、提交收藏证物
+  → 当庭反对、传唤反方检察官、连接知乎并提交本人收藏证物
   → 刘看山整理看山笔记，AI 合议席回答用户问题
   → 出具行动裁决：通过 / 驳回倾向、证据、7 天动作与三分支实验卡
   → 导出裁决书或知乎体长文
@@ -75,7 +81,7 @@
 
 - **当庭反对**：用户可选择「环境变了 / 样本太小 / 和我情况不符」，证人必须用自己的经历边界回应。
 - **反方检察官**：调用知乎直答生成反方意见，明确标注不代表证人立场。
-- **收藏证物**：读取用户授权的知乎收藏，核对是否与当前决定有关。
+- **收藏证物**：用户通过知乎 OAuth 授权后，读取本人近期公开收藏，核对是否与当前决定有关，并检测确认偏误。
 - **看山笔记**：只有真正入卷的证据参与最终裁决，过程可在侧栏回看。
 
 ### 4. 行动裁决
@@ -107,7 +113,7 @@
 - **框架**：Next.js 16 App Router、React 19、TypeScript
 - **样式**：Tailwind CSS 4 与项目内全局样式
 - **模型**：智谱 GLM，通过 `app/api/llm.ts` 统一调用与 JSON 解析
-- **知乎能力**：开发者搜索 API、知乎直答、用户收藏接口
+- **知乎能力**：开发者搜索 API、知乎直答、OAuth 账号登录、用户近期收藏接口
 - **状态**：`localStorage` 保存案卷、证词、笔记、裁决与复盘约定，无账号和数据库
 - **降级**：缺少密钥或上游失败时提供演示证人与结构化保底内容，并明确显示 warning
 
@@ -127,7 +133,10 @@ app/api/debate/route.ts         单证人作答、引用校验与相关性审查
 app/api/guide/route.ts          看山笔记与 AI 合议
 app/api/objection/route.ts      当庭反对回应
 app/api/prosecutor/route.ts     反方检察官
-app/api/evidence/route.ts       用户收藏证物审查
+app/api/evidence/route.ts       当前 OAuth 用户的收藏证物审查
+app/api/zhihu/oauth/*           知乎 OAuth 登录、状态与断开
+app/auth/callback/route.ts      知乎 OAuth 公网回调
+app/lib/zhihu-oauth.ts          后端会话、Token 与知乎用户接口封装
 app/api/verdict/route.ts        行动裁决生成与质量收敛
 app/api/review/route.ts         14 天结案报告
 app/api/export/route.ts         知乎体长文导出
@@ -146,32 +155,36 @@ npm run dev
 
 本地访问：`http://localhost:3000`。入口页为 `/start`。
 
-生产构建：
+项目使用 Next.js 16。开发服务器默认使用 Turbopack；生产构建固定使用 Webpack，以避免部分 Windows 与受限部署环境中的 Turbopack 子进程权限问题。
 
 ```bash
 npm run build
 npm run start
 ```
 
-项目使用 Next.js 16。若本地 Turbopack 遇到权限问题，可改用：
-
-```bash
-npx next dev --webpack
-npx next build --webpack
-```
-
 生产模式下修改代码后需要重新构建并重启服务，否则页面与接口可能仍使用旧构建。
 
 ## 环境变量
 
-在项目根目录创建 `.env.local`，不要提交到仓库：
+复制 `.env.example` 为 `.env.local`，填入真实值；不要提交 `.env.local`：
 
 | 变量 | 用途 |
 |---|---|
 | `ZHIHU_ACCESS_SECRET` | 知乎开发者检索 Bearer Token |
+| `ZHIHU_OAUTH_APP_ID` | 知乎 OAuth App ID，可公开配置 |
+| `ZHIHU_OAUTH_APP_KEY` | 知乎 OAuth App Key，必须使用本地环境或部署平台 Secret |
+| `ZHIHU_OAUTH_REDIRECT_URI` | 与知乎平台登记值完全一致的公网 HTTPS 回调地址 |
 | `ZHIPU_API_KEY` | 智谱 GLM API Key |
 
-未配置密钥时产品仍可走演示流程，但真实检索、模型追问与部分生成能力会使用降级内容。
+未配置检索或模型密钥时产品仍可走演示流程，但真实检索、模型追问与部分生成能力会使用降级内容。未连接知乎 OAuth 时不会读取收藏，也不会退回开发者账号。
+
+OAuth 公网回调地址：
+
+```text
+https://www.decision-jury-csai.abrdns.com/auth/callback
+```
+
+该地址必须与知乎开放平台登记值逐字符一致。本地 `localhost` 只能预览页面，真实知乎登录需在公网 HTTPS 站点完成。OAuth Token 只保存在后端进程内存，浏览器仅持有 HttpOnly 会话 Cookie；因此当前部署应使用单 Node 实例或会话粘滞，进程重启后需要重新授权。
 
 ## 评测与验证
 

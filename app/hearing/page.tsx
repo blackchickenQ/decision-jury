@@ -1,12 +1,13 @@
 "use client"
 
 import Link from "next/link"
-import { Suspense, useEffect, useRef, useState } from "react"
+import { Suspense, startTransition, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
 import WitnessAvatar from "../witness-avatars"
 import WitnessSpotlight from "../witness-spotlight"
-import { ensureJuryStateVersion } from "../jury-state"
+import RoleAvatar from "../role-avatar"
+import { clearJuryResults, ensureJuryStateVersion } from "../jury-state"
 import Onboarding from "../onboarding"
 import { motionDelay, motionScrollBehavior } from "../motion"
 
@@ -91,6 +92,15 @@ type WitnessResult = {
   data?: DebateData
   error?: string
 }
+type ZhihuOAuthStatus = {
+  configured: boolean
+  callbackConfigured: boolean
+  loginAvailable: boolean
+  authorized: boolean
+  expiresAt: string | null
+  stateVerified: boolean | null
+  error: { code: string; message: string } | null
+}
 
 const MODE_NAMES: Record<Mode, string> = { single: "单案对质", compare: "二选一", premortem: "事前验尸" }
 const STRATEGIES: Strategy[] = ["证据追问", "适用性异议", "行动追问"]
@@ -147,7 +157,8 @@ function HearingPageContent() {
   const [excludedWitnessUrls, setExcludedWitnessUrls] = useState<string[]>([])
   const [excludedWitnessAuthors, setExcludedWitnessAuthors] = useState<string[]>([])
   const [retryQuestion, setRetryQuestion] = useState<{ text: string; method: Strategy } | null>(null)
-  const [notesOpen, setNotesOpen] = useState(true)
+  const [notesOpen, setNotesOpen] = useState(false)
+  const [notesClosing, setNotesClosing] = useState(false)
   // 证人发言时弹出的大幅动作立绘
   const [spotlight, setSpotlight] = useState<{ witnessIndex: number; name: string; role: string; tag: string } | null>(null)
   const [spotActive, setSpotActive] = useState(false)
@@ -160,6 +171,86 @@ function HearingPageContent() {
   const [prosecutorBusy, setProsecutorBusy] = useState(false)
   // 当事人收藏证物
   const [evidenceBusy, setEvidenceBusy] = useState(false)
+  const [zhihuOAuthStatus, setZhihuOAuthStatus] = useState<ZhihuOAuthStatus | null>(null)
+  const [oauthBusy, setOauthBusy] = useState(false)
+  const evidenceAutoStarted = useRef(false)
+
+  const notesFabRef = useRef<HTMLButtonElement>(null)
+  const notesPanelRef = useRef<HTMLElement>(null)
+  const notesCloseTimer = useRef<number | null>(null)
+  const oauthResult = searchParams.get("oauth")
+  const shouldAutoSubmitEvidence = oauthResult === "success" && searchParams.get("evidence") === "1"
+  const oauthErrorMessage = oauthResult === "error"
+    ? zhihuOAuthStatus?.error?.message || "知乎账号连接未完成，请重新尝试。"
+    : ""
+
+  useEffect(() => () => {
+    if (notesCloseTimer.current) window.clearTimeout(notesCloseTimer.current)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const loadOAuthStatus = async () => {
+      try {
+        const response = await fetch("/api/zhihu/oauth/status", {
+          cache: "no-store",
+          signal: controller.signal,
+        })
+        if (!response.ok) return
+        const data = await response.json() as ZhihuOAuthStatus
+        if (!controller.signal.aborted) setZhihuOAuthStatus(data)
+      } catch {
+        // OAuth 状态失败不阻断正常庭审；点击证物时会再次尝试授权。
+      }
+    }
+    void loadOAuthStatus()
+    return () => controller.abort()
+  }, [])
+
+  const openNotes = () => {
+    if (notesCloseTimer.current) {
+      window.clearTimeout(notesCloseTimer.current)
+      notesCloseTimer.current = null
+    }
+    setNotesClosing(false)
+    setNotesOpen(true)
+  }
+
+  const closeNotes = () => {
+    if (!notesOpen || notesClosing) return
+    setNotesClosing(true)
+    notesCloseTimer.current = window.setTimeout(() => {
+      setNotesOpen(false)
+      setNotesClosing(false)
+      notesCloseTimer.current = null
+      notesFabRef.current?.focus()
+    }, 180)
+  }
+
+  const toggleNotes = () => {
+    if (notesOpen) closeNotes()
+    else openNotes()
+  }
+
+  useEffect(() => {
+    if (!notesOpen) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeNotes()
+    }
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (notesPanelRef.current?.contains(target) || notesFabRef.current?.contains(target)) return
+      closeNotes()
+    }
+    document.addEventListener("keydown", handleKeyDown)
+    document.addEventListener("mousedown", handlePointerDown)
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown)
+      document.removeEventListener("mousedown", handlePointerDown)
+    }
+    // closeNotes 只依赖 notesOpen/notesClosing 状态机，且在打开期间保持稳定语义。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notesOpen, notesClosing])
 
   useEffect(() => {
     let cancelled = false
@@ -746,19 +837,80 @@ function HearingPageContent() {
     }
   }
 
-  // 提交当事人收藏证物：读取密钥持有者账号收藏，检测确认偏误，不计入三回合
+  const startZhihuOAuth = () => {
+    if (oauthBusy) return
+    if (zhihuOAuthStatus && !zhihuOAuthStatus.configured) {
+      setError(zhihuOAuthStatus.callbackConfigured
+        ? "知乎 OAuth 的 App ID 或 App Key 尚未配置完整。"
+        : "知乎 OAuth 回调尚未配置为公网 HTTPS 地址，请先完成部署配置。")
+      return
+    }
+    if (zhihuOAuthStatus && !zhihuOAuthStatus.loginAvailable) {
+      setError("本地页面只能预览。请在公网 HTTPS Demo 中连接知乎账号。")
+      return
+    }
+    const params = new URLSearchParams(searchParams.toString())
+    params.delete("oauth")
+    params.delete("evidence")
+    const query = params.toString()
+    const returnTo = `${window.location.pathname}${query ? `?${query}` : ""}`
+    setOauthBusy(true)
+    // 服务端 OAuth 入口会继续跳转到知乎，必须离开 React 路由执行完整页面导航。
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.assign(`/api/zhihu/oauth/start?returnTo=${encodeURIComponent(returnTo)}`)
+  }
+
+  const disconnectZhihu = async () => {
+    if (oauthBusy || evidenceBusy) return
+    setOauthBusy(true)
+    try {
+      const response = await fetch("/api/zhihu/oauth/logout", { method: "POST" })
+      if (!response.ok) throw new Error("断开知乎连接失败，请稍后重试")
+      setZhihuOAuthStatus((previous) => previous ? {
+        ...previous,
+        authorized: false,
+        expiresAt: null,
+        stateVerified: null,
+        error: null,
+      } : previous)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "断开知乎连接失败")
+    } finally {
+      setOauthBusy(false)
+    }
+  }
+
+  // 提交当事人收藏证物：仅读取当前 OAuth 用户授权的近期公开收藏，不计入三回合
   const submitEvidence = async () => {
     if (evidenceBusy || prosecutorBusy || isTyping || isGenerating) return
+    if (!zhihuOAuthStatus?.authorized) {
+      startZhihuOAuth()
+      return
+    }
     setEvidenceBusy(true)
     setError("")
-    setMessages((previous) => [...previous, { role: "guide", text: "正在调取当事人收藏的知乎内容，逐条核对立场……" }])
+    setMessages((previous) => [...previous, {
+      role: "guide",
+      text: "正在读取你授权的近期公开收藏，并逐条核对与本案相关的立场……",
+    }])
     try {
       const response = await fetch("/api/evidence", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ caseFile }),
       })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
+      if (response.status === 401 && data.oauthRequired) {
+        setZhihuOAuthStatus((previous) => previous ? {
+          ...previous,
+          authorized: false,
+          expiresAt: null,
+          error: { code: "TOKEN_EXPIRED", message: String(data.error || "知乎登录已失效，请重新连接") },
+        } : previous)
+        setEvidenceBusy(false)
+        setError(`${data.error || "知乎登录已失效"} 请重新连接知乎后再试。`)
+        return
+      }
       if (!response.ok) throw new Error(data.error || "证物核对暂时失败")
       const detail = Array.isArray(data.items) && data.items.length
         ? `\n【相关证物】${data.items.map((item: { title?: string; stance?: string }) => `《${String(item.title).slice(0, 30)}》（${item.stance}）`).join("；")}`
@@ -783,6 +935,23 @@ function HearingPageContent() {
       setEvidenceBusy(false)
     }
   }
+
+  useEffect(() => {
+    if (!shouldAutoSubmitEvidence || evidenceAutoStarted.current) return
+    if (loading || !witnesses.length || !zhihuOAuthStatus?.authorized) return
+    evidenceAutoStarted.current = true
+    const params = new URLSearchParams(searchParams.toString())
+    params.delete("oauth")
+    params.delete("evidence")
+    const query = params.toString()
+    const timer = window.setTimeout(() => {
+      void submitEvidence()
+      router.replace(`${window.location.pathname}${query ? `?${query}` : ""}`)
+    }, 0)
+    return () => window.clearTimeout(timer)
+    // 授权回到庭审页后只自动执行一次；后续提交由用户主动触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shouldAutoSubmitEvidence, loading, witnesses.length, zhihuOAuthStatus?.authorized])
 
   const cancelCurrentRequest = () => {
     requestController.current?.abort()
@@ -933,11 +1102,20 @@ function HearingPageContent() {
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "裁决生成失败")
       localStorage.setItem("jury_verdict", JSON.stringify(data))
-      router.push(`/verdict?case=${Date.now()}`)
+      startTransition(() => {
+        router.push(`/verdict?case=${Date.now()}`)
+      })
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "生成裁决失败，请重试")
       setIsGenerating(false)
     }
+  }
+
+  const changeDecision = () => {
+    clearJuryResults()
+    startTransition(() => {
+      router.replace("/case")
+    })
   }
 
   const hints = getHints(caseFile.mode)
@@ -999,9 +1177,9 @@ function HearingPageContent() {
         </div>
       )}
       <header className="jury-header">
-        <Link className="brand" href="/start"><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>HEARING ROOM</small></span></Link>
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>HEARING ROOM</small></span></Link>
         <div className="hearing-status"><span className="live-dot" />{MODE_NAMES[caseFile.mode]}审理中</div>
-        <Link className="text-link" href="/case">修改决定</Link>
+        <button className="text-link exit-link" type="button" onClick={changeDecision}>修改决定</button>
       </header>
 
       <section className="case-strip">
@@ -1036,12 +1214,26 @@ function HearingPageContent() {
       )}
 
       {warning && <div className="notice-bar"><strong>审理提示</strong>{warning}</div>}
-      {error && (
+      {(error || oauthErrorMessage) && (
         <div className="error-bar" role="alert">
-          <span>{error}</span>
+          <span>{error || oauthErrorMessage}</span>
           <div>
-            {retryQuestion && <button className="retry-button" type="button" onClick={() => void sendQuestion(retryQuestion.text, retryQuestion.method)}>重试本轮</button>}
-            <button type="button" onClick={() => setError("")}>知道了</button>
+            {retryQuestion && !oauthErrorMessage && <button className="retry-button" type="button" onClick={() => void sendQuestion(retryQuestion.text, retryQuestion.method)}>重试本轮</button>}
+            <button
+              type="button"
+              onClick={() => {
+                setError("")
+                if (oauthResult === "error") {
+                  const params = new URLSearchParams(searchParams.toString())
+                  params.delete("oauth")
+                  params.delete("evidence")
+                  const query = params.toString()
+                  router.replace(`${window.location.pathname}${query ? `?${query}` : ""}`)
+                }
+              }}
+            >
+              知道了
+            </button>
           </div>
         </div>
       )}
@@ -1063,6 +1255,25 @@ function HearingPageContent() {
           />
         )}
         <div className="jury-layout hearing-layout">
+          <aside className="hearing-witness-rail" aria-label="出庭证人">
+            <div className="hearing-witness-heading">
+              <span>WITNESS RECORD</span>
+              <h2>证人席</h2>
+              <p>{witnesses.length} 位证人 · 同题作答</p>
+            </div>
+            <div className="hearing-witness-list">
+              {witnesses.map((witness, index) => (
+                <article className="hearing-witness-slip" key={`${witness.name}-${index}`}>
+                  <WitnessAvatar index={index} />
+                  <div>
+                    <span>证词 {String(index + 1).padStart(2, "0")}</span>
+                    <strong>{witness.name}</strong>
+                    <p>{witness.role || "经历核对"}</p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </aside>
           <section className="hearing-panel">
             <div className="hearing-panel-head">
               <div><span>第 {currentRound} 问{asked >= 3 ? " · 核心三问已完成，可继续追问" : ""}</span><h2>{witnesses.length} 位证人共同回答，合议席给出结论</h2></div>
@@ -1154,7 +1365,12 @@ function HearingPageContent() {
                     key={index}
                     className={`message-row ${message.role} ${message.note ? "note" : ""} ${message.objection ? "objection" : ""} ${message.synthesis ? "synthesis" : ""} ${message.appearOrder !== undefined ? "message-enter" : ""}`}
                   >
-                    {message.role === "guide" && <div className="guide-avatar">{message.synthesis ? "议" : message.prosecutor ? "检" : message.evidence ? "证" : message.note ? "笔" : "刘"}</div>}
+                    {message.role === "guide" && (
+                      <RoleAvatar
+                        kind={message.synthesis ? "synthesis" : message.prosecutor ? "prosecutor" : message.evidence ? "evidence" : message.note ? "note" : "guide"}
+                        className="guide-avatar"
+                      />
+                    )}
                     {message.role === "witness" && <WitnessAvatar index={message.witnessIndex ?? 0} className="chat-avatar" />}
                     {bubble}
                   </div>
@@ -1175,24 +1391,69 @@ function HearingPageContent() {
                 <strong>{hints[taskIndex]}</strong>
               </div>
               <div className="court-actions">
+                <div className={`oauth-evidence-status ${zhihuOAuthStatus?.authorized ? "connected" : ""}`}>
+                  <i aria-hidden="true" />
+                  <span>
+                    {oauthBusy
+                      ? "正在核对知乎连接状态……"
+                      : zhihuOAuthStatus?.authorized
+                        ? zhihuOAuthStatus.stateVerified === false
+                          ? "已连接知乎 · 平台未返回 state，本次仅适合黑客松联调"
+                          : "已连接知乎账号 · 仅读取近期公开收藏"
+                        : zhihuOAuthStatus && !zhihuOAuthStatus.configured
+                          ? "OAuth 配置尚未完成"
+                          : zhihuOAuthStatus?.loginAvailable
+                            ? "尚未连接知乎 · 授权后可读取你自己的收藏"
+                            : "在公网 HTTPS Demo 中连接知乎"}
+                  </span>
+                  {zhihuOAuthStatus?.authorized && (
+                    <button
+                      className="oauth-disconnect"
+                      type="button"
+                      disabled={oauthBusy || evidenceBusy}
+                      onClick={() => void disconnectZhihu()}
+                    >
+                      断开
+                    </button>
+                  )}
+                </div>
                 <button type="button" onClick={() => void summonProsecutor()} disabled={prosecutorBusy || evidenceBusy || isTyping || isGenerating}>
                   {prosecutorBusy ? "反方检察官起草中…" : "⚖ 传唤反方检察官"}
                 </button>
-                <button type="button" onClick={() => void submitEvidence()} disabled={prosecutorBusy || evidenceBusy || isTyping || isGenerating}>
-                  {evidenceBusy ? "证物核对中…" : "📦 提交我的收藏证物"}
+                <button
+                  type="button"
+                  onClick={() => void submitEvidence()}
+                  disabled={prosecutorBusy || evidenceBusy || oauthBusy || isTyping || isGenerating}
+                >
+                  {evidenceBusy
+                    ? "正在读取你授权的收藏…"
+                    : oauthBusy
+                      ? "正在前往知乎授权…"
+                      : zhihuOAuthStatus?.authorized
+                        ? "📦 提交我的收藏证物"
+                        : "连接知乎并提交收藏证物"}
                 </button>
-                <small>反方检察官由知乎直答支持；收藏证物读取密钥持有者账号，均不计入提问轮次。</small>
+                <small>收藏证物只读取你授权的近期公开收藏；OAuth 凭证仅保存在本站后端内存，不计入提问轮次。</small>
               </div>
               <div className="question-input">
-                <input
+                <textarea
+                  rows={1}
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
-                  onKeyDown={(event) => { if (event.key === "Enter") void sendQuestion(input, strategy) }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault()
+                      void sendQuestion(input, strategy)
+                    }
+                  }}
                   placeholder="也可以换成你自己的具体问题……提问不设上限"
                   disabled={isTyping || isGenerating || isSearchingWitnesses}
+                  aria-label="向证人提问"
                 />
-                <button className="witness-answer-button" type="button" onClick={() => void sendQuestion(input, strategy)} disabled={!input.trim() || isTyping || isGenerating || isSearchingWitnesses}>问证人</button>
-                <button className="guide-answer-button" type="button" onClick={() => void askGuide(input)} disabled={!input.trim() || isTyping || isGenerating || isSearchingWitnesses}>问看山</button>
+                <div className="question-input-actions">
+                  <button className="witness-answer-button" type="button" onClick={() => void sendQuestion(input, strategy)} disabled={!input.trim() || isTyping || isGenerating || isSearchingWitnesses}>问证人</button>
+                  <button className="guide-answer-button" type="button" onClick={() => void askGuide(input)} disabled={!input.trim() || isTyping || isGenerating || isSearchingWitnesses}>问看山</button>
+                </div>
               </div>
               <p className="answer-channel-note">每轮证人回答后都会自动生成合议；“问看山”可直接追问证词之外的判断。</p>
               {isTyping && <button className="cancel-request workbench-cancel" type="button" onClick={cancelCurrentRequest}>取消本轮生成</button>}
@@ -1209,11 +1470,13 @@ function HearingPageContent() {
 
         {/* 刘看山悬浮窗：点击展开看山笔记 */}
         <button
+          ref={notesFabRef}
           className={`notes-fab ${notesOpen ? "open" : ""}`}
           type="button"
-          onClick={() => setNotesOpen((previous) => !previous)}
+          onClick={toggleNotes}
           aria-label={notesOpen ? "收起看山笔记" : "展开看山笔记"}
           aria-expanded={notesOpen}
+          aria-controls="notes-float-panel"
         >
           <span className="notes-fab-mascot"><LiuKanshan pose={notesOpen ? "verdict" : "guide"} /></span>
           <span className="notes-fab-label">看山笔记</span>
@@ -1221,10 +1484,16 @@ function HearingPageContent() {
         </button>
 
         {notesOpen && (
-          <aside className="notes-float-panel" aria-live="polite">
+          <aside
+            id="notes-float-panel"
+            ref={notesPanelRef}
+            className={`notes-float-panel ${notesClosing ? "closing" : ""}`}
+            aria-live="polite"
+            aria-label="看山笔记"
+          >
             <div className="notes-float-head">
               <div><span>ROUND NOTES</span><h2>看山笔记</h2></div>
-              <button type="button" onClick={() => setNotesOpen(false)} aria-label="关闭">×</button>
+              <button type="button" onClick={closeNotes} aria-label="关闭">×</button>
             </div>
             <div className="notes-float-body">
               <div className="judge-companion"><LiuKanshan pose={asked >= 3 ? "verdict" : "guide"} /><div><span>刘看山 · 证据引导员</span><p>{guideText}</p></div></div>

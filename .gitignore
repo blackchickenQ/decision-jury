@@ -32,6 +32,11 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# downloaded skill package (installed copies are kept separately)
+/zhihu-hackathon-skill_v2026s2.zip
+/zhihu-hackathon-skill-unpacked/
 
 # vercel
 .vercel

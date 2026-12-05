@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
-import { Suspense, useState } from "react"
+import { Suspense, useState, startTransition } from "react"
 import LiuKanshan from "../../liu-kanshan"
 import { MODES, PRESETS, isValidMode, type Mode } from "../shared"
 import { clearJuryResults, markJuryStateVersion } from "../../jury-state"
@@ -47,7 +47,9 @@ function CaseQuestionInner() {
     localStorage.setItem("jury_reason", caseFile.reason)
     clearJuryResults()
     markJuryStateVersion()
-    router.push(`/jury?case=${Date.now()}`)
+    startTransition(() => {
+      router.push(`/jury?case=${Date.now()}`)
+    })
   }
 
   const handleSubmit = () => {
@@ -63,9 +65,10 @@ function CaseQuestionInner() {
   }
 
   return (
-    <main className="home-shell">
+    <main className="home-shell question-shell">
+      <div className="question-dark-zone">
       <header className="site-header">
-        <Link className="brand" href="/start" aria-label="问定 · 决策陪审团首页">
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]} aria-label="问定 · 决策陪审团首页">
           <span className="brand-mark">问</span>
           <span>问定 · 决策陪审团<small>DECISION JURY</small></span>
         </Link>
@@ -81,7 +84,7 @@ function CaseQuestionInner() {
             <LiuKanshan pose="guide" />
             <div><strong>刘看山 · 证据引导员</strong><p>写得越具体，证人的反驳就越准。没想好可以直接点右侧示例。</p></div>
           </div>
-          <Link className="question-back" href="/case" replace>← 返回，换一种审理方式</Link>
+          <Link className="question-back" href="/case" replace transitionTypes={["nav-back"]}>← 返回，换一种审理方式</Link>
         </div>
 
         <div className="case-intake-wrap">
@@ -150,6 +153,7 @@ function CaseQuestionInner() {
           )}
         </div>
       </section>
+      </div>
 
       <footer className="site-footer"><span>问定 · 决策陪审团 · 让经验接受追问，让选择回到你手中</span><span>公开回答重构角色，不冒充原作者，不构成专业建议</span></footer>
     </main>

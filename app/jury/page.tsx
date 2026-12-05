@@ -1,11 +1,12 @@
 "use client"
 
 import Link from "next/link"
-import { Suspense, useEffect, useRef, useState } from "react"
+import { Suspense, startTransition, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
 import WitnessAvatar from "../witness-avatars"
 import { motionDelay, motionScrollBehavior, prefersReducedMotion } from "../motion"
+import { clearJuryResults } from "../jury-state"
 
 type Mode = "single" | "compare" | "premortem"
 type CaseFile = {
@@ -523,11 +524,20 @@ function JuryPageContent() {
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "裁决生成失败")
       localStorage.setItem("jury_verdict", JSON.stringify(data))
-      router.push("/verdict")
+      startTransition(() => {
+        router.push("/verdict")
+      })
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "生成裁决失败，请重试")
       setIsGenerating(false)
     }
+  }
+
+  const exitCase = () => {
+    clearJuryResults()
+    startTransition(() => {
+      router.replace("/start")
+    })
   }
 
   const hints = getHints(caseFile.mode)
@@ -595,9 +605,9 @@ function JuryPageContent() {
         </div>
       )}
       <header className="jury-header">
-        <Link className="brand" href="/start"><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>HEARING ROOM</small></span></Link>
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>HEARING ROOM</small></span></Link>
         <div className="hearing-status"><span className="live-dot" />{MODE_NAMES[caseFile.mode]}审理中</div>
-        <Link className="text-link" href="/start">退出本案</Link>
+        <button className="text-link exit-link" type="button" onClick={exitCase}>退出本案</button>
       </header>
 
       <section className="case-strip">
@@ -664,7 +674,7 @@ function JuryPageContent() {
                 <span><b>02</b>进入询问室发问</span>
                 <span><b>03</b>三回合后出裁决</span>
               </div>
-              <button className="start-questioning" type="button" onClick={() => router.push(`/hearing?case=${Date.now()}`)}>
+              <button className="start-questioning" type="button" onClick={() => { startTransition(() => { router.push(`/hearing?case=${Date.now()}`) }) }}>
                 <span>开始询问</span><b>→</b>
               </button>
               <p className="prep-footnote">进入后可用「我反对」当庭质疑，看山笔记在右侧悬浮窗随时查看</p>
