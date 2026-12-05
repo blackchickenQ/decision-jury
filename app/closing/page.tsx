@@ -1,5 +1,7 @@
 "use client"
 
+import BrandIcon from "../brand-icon"
+
 import Link from "next/link"
 import { Suspense, useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -114,7 +116,7 @@ function ClosingPageContent() {
   return (
     <main className="closing-shell">
       <header className="closing-header no-print">
-        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>CLOSING REPORT</small></span></Link>
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><BrandIcon /><span>问定 · 决策陪审团<small>CLOSING REPORT</small></span></Link>
         <Link className="text-link" href="/start" transitionTypes={["nav-back"]}>回到首页</Link>
       </header>
 

@@ -265,45 +265,56 @@ function fallbackVerdict(caseFile: CaseFile, insights: { text?: string }[]): Ver
 }
 
 const isPaymentDecision = (caseFile: CaseFile) =>
-  /(付费意愿|付费验证|愿意付费|支付意愿|商业化|变现)/.test(
-    `${caseFile.decision || ""} ${caseFile.reason || ""} ${caseFile.coreUnknown || ""}`,
+  /(付费意愿|付费验证|真实付费|愿意付费|支付意愿|口头.{0,12}(?:购买|愿意买)|实际付款|0\s*人付款|商业化|变现)/.test(
+    `${caseFile.decision || ""} ${caseFile.focusQuestion || ""} ${caseFile.reason || ""} ${caseFile.coreUnknown || ""}`,
   )
+
+const userReportsNoPayment = (caseFile: CaseFile) =>
+  /(?:(?<!\d)0\s*(?:位|名|人|笔)?\s*(?:实际)?(?:付款|付费|订单)|(?:没有人|没人|尚未|还没).{0,8}(?:付款|付费|成交|订单))/.test(
+    `${caseFile.decision || ""} ${caseFile.focusQuestion || ""} ${caseFile.reason || ""}`,
+  )
+
+const paymentTarget = (caseFile: CaseFile) =>
+  /海外.{0,15}(?:AI|工具)/i.test(caseFile.decision || "")
+    ? "近期正在寻找类似工具的海外独立开发者"
+    : "近期有同类需求且能够自行决定购买的目标客户"
 
 const hasDirectPaymentEvidence = (messages: { evidenceQuote?: string }[]) =>
   /(?:实际|真实|完成|产生|获得|已有|记录了).{0,12}(?:付款|支付|付费用户|购买|订阅|订单|成交|定金|营收|收入|付了钱)|\d+\s*(?:位|个)?\s*(?:用户)?(?:实际)?(?:付款|支付|付费用户|购买者|订阅用户|订单|成交)|(?:付款|支付|付费用户|购买|订阅|订单|成交|定金|营收|收入|付了钱).{0,12}(?:\d+\s*(?:位|个|单|笔|元|美元)|完成|产生|达到|来自)|(?:月入|年入|月收入|营收)[^。！？\n]{0,18}\d+/i.test(
     messages.map((message) => message.evidenceQuote || "").join("\n"),
   )
 
-function paymentEvidenceGuard(): Partial<Verdict> {
+function paymentEvidenceGuard(caseFile: CaseFile): Partial<Verdict> {
+  const target = paymentTarget(caseFile)
   const branches: DecisionBranches = {
     ifPass: "5 位目标用户中至少 2 位完成真实购买或支付可退订金后，只扩大到下一批小样本验证；仍不据此直接休学或全职投入。",
     ifMixed: "只有 1 位完成真实付款时，继续小样本测试价格和目标人群，不扩大投入。",
     ifFail: "没有人实际付款时，暂停扩大开发投入，先复盘目标用户、产品价值和定价。",
   }
-  const action = "用 7 天，通过目标用户社群私信接触 5 位近期正在寻找类似工具的海外独立开发者，展示最小原型和明确价格，邀请真实购买或支付可退订金。"
+  const action = `本周安排一次低成本试验，联系 5 位${target}，用同一份原型和明确价格邀请实际购买，记录是否付款。`
   const successMetric = "5 位目标用户中，至少 2 位完成真实购买或支付可退订金。"
   const stopCondition = "7 天内 0 位完成真实付款或订金时，暂停扩大开发投入，先复盘目标用户和定价；只有 1 位时继续小样本验证，不加码。"
   return {
     verdict: "先验证真实付费，再决定是否加码",
-    summary: "现有证词没有可核对的真实交易记录。先验证购买或订金，再考虑增加时间与资金投入。",
+    summary: "本案缺少当事人自己的交易记录。先验证购买或订金，再考虑增加时间与资金投入。",
     deathCause: "把活跃度、行业热度或口头兴趣当成实际付费，导致在没有交易证据时提前扩大投入。",
     action,
     successMetric,
     stopCondition,
     conditions: [
-      "只接触近期正在寻找类似工具的海外独立开发者，不用身边人的鼓励替代目标用户行为。",
+      `先接触${target}，用同一标准记录结果。`,
       "展示同一份最小原型和价格，记录每位对象是否完成购买或支付可退订金。",
       "达到 2/5 才继续小步验证；0/5 暂停加码，1/5 继续验证但不增加投入。",
     ],
     experimentSteps: [
-      { title: "锁定同口径样本", detail: "列出 5 位近期正在寻找类似工具的海外独立开发者，使用同一份原型和价格说明。", metric: "5 位目标用户名单与统一展示材料" },
+      { title: "锁定同口径样本", detail: `列出 5 位${target}，使用同一份原型和价格说明。`, metric: "5 位目标用户名单与统一展示材料" },
       { title: "邀请真实交易", detail: "7 天内通过目标用户社群私信展示最小原型和明确价格，邀请购买或支付可退订金。", metric: "5 份接触记录及实际付款/订金结果" },
       { title: "按阈值行动", detail: "2/5 达标才进入下一批小样本验证；0/5 暂停加码；1/5 继续验证但不增加投入。", metric: "一张 2/5 判定表与对应动作" },
     ],
     dissent: "如果目标用户暂时无法直接付款，可先验证明确的可退订金或预购承诺；口头兴趣仍不能替代交易信号。",
     evidences: [],
     branches,
-    warning: "付费意愿核验提示：本案目前没有可核对的实际购买或付款证据。知乎笔记仅作背景线索；请先完成真实交易验证，不要仅据此休学或全职投入。",
+    warning: "付费意愿核验提示：本案缺少当事人自己的购买或付款证据。实验门槛是安排下一轮验证的工作线，不是市场结论。",
   }
 }
 
@@ -316,8 +327,8 @@ function buildFallbackResponse(
 ) {
   const fallback = fallbackVerdict(caseFile, insights)
   const coreUnknown = caseFile.focusQuestion || caseFile.coreUnknown || `「${caseFile.reason || "当前判断"}」是否真的会转化为可观察行动？`
-  const needsPaymentGuard = isPaymentDecision(caseFile) && !hasDirectPaymentEvidence(messages)
-  const guarded = paymentEvidenceGuard()
+  const needsPaymentGuard = isPaymentDecision(caseFile) && (userReportsNoPayment(caseFile) || !hasDirectPaymentEvidence(messages))
+  const guarded = paymentEvidenceGuard(caseFile)
   return Response.json({
     ...fallback,
     ...(needsPaymentGuard ? guarded : {}),
@@ -395,7 +406,11 @@ plan 是整份行动协议的数值来源。只填写一个实验，不要在不
       .map((message: { who?: string; evidenceQuote?: string }) => `${message.who || "证人"}：「${String(message.evidenceQuote).trim()}」`)
       .join("\n")
     const paymentDecision = isPaymentDecision(caseFile)
-    const hasPaymentEvidence = hasDirectPaymentEvidence(messages)
+    const hasPaymentEvidence = !userReportsNoPayment(caseFile) && hasDirectPaymentEvidence(messages)
+    const decisionCheck = Array.isArray(body.messages)
+      ? (body.messages as { synthesis?: boolean; synthesisLimited?: boolean; changeCondition?: unknown }[])
+        .findLast((item) => item?.synthesis && !item.synthesisLimited && typeof item.changeCondition === "string" && item.changeCondition.trim())
+      : undefined
     const compareInstruction = caseFile.mode === "compare" ? `
 
 【二选一同尺比较要求】comparison 输出恰好 5 项，维度固定为：${COMPARE_DIMENSIONS.join("、")}。每项结构：
@@ -412,6 +427,8 @@ plan 是整份行动协议的数值来源。只填写一个实验，不要在不
 其中标为“看山研判”的内容是主持人推理，不是知乎证词，不得当作原作者事实引用。
 【证词库】${witnesses.map((witness, index) => `${index} 号证人 ${witness.name || "证人"}（${witness.tag || "作者"}${witness.isDemo ? "，演示角色" : "，真实知乎回答"}）：${witness.quote || ""}`).join("\n")}
 【已核验的逐字证据】${verifiedEvidence || "无"}
+【庭审提出的改判条件】${typeof decisionCheck?.changeCondition === "string" ? decisionCheck.changeCondition.slice(0, 220) : "待验证"}
+把这个条件作为实验优先验证的假设，并依据用户的时间和底线调整。它属于推演线索，不能用作真实证词。
 【对质记录】${messages.map((message: { role?: string; who?: string; text?: string }) => `${message.who || message.role}: ${message.text || ""}`).join("\n")}${compareInstruction}`
 
     const generated = await callChatJson({
@@ -462,7 +479,7 @@ plan 是整份行动协议的数值来源。只填写一个实验，不要在不
       Object.assign(planText, {
         unit: "位目标用户",
         channel: "目标用户社群私信",
-        target: "近期正在寻找类似工具的海外独立开发者",
+        target: paymentTarget(caseFile),
         task: "展示最小原型和明确价格，邀请购买或支付可退订金",
         passSignal: "完成真实购买或支付可退订金",
         stopRule: "暂停扩大开发投入，先复盘目标用户和定价",

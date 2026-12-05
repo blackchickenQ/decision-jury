@@ -1,15 +1,16 @@
 "use client"
 
+import BrandIcon from "../brand-icon"
+
 import Link from "next/link"
 import { Suspense, startTransition, useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
+import { GavelDrawing } from "../court-art"
 import WitnessAvatar from "../witness-avatars"
 import { addReview, getReviewFor, formatDate } from "../review"
 import ExportArticle from "../export-article"
-import Onboarding from "../onboarding"
 import { clearJuryResults, ensureJuryStateVersion } from "../jury-state"
-import { prefersReducedMotion } from "../motion"
 
 type Witness = { name: string; tag: string; quote: string; sourceUrl?: string; role?: string; isDemo?: boolean }
 type ExperimentStep = { title: string; detail: string; metric: string }
@@ -64,12 +65,6 @@ function getReviewDate(createdAt?: string) {
   return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(base)
 }
 
-// 印章结论：裁决文案含明确否定/放弃信号则盖「驳回」，否则盖「有条件通过」。
-function getStamp(text: string): { label: string; tone: "reject" | "pass" } {
-  const reject = /驳回|否决|不通过|不予|放弃|停止投入|暂缓|不建议|应当退出|不要做|劝退|不可行|风险过高/
-  return reject.test(text) ? { label: "驳回", tone: "reject" } : { label: "有条件通过", tone: "pass" }
-}
-
 function VerdictPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -81,15 +76,8 @@ function VerdictPageContent() {
   const [checked, setChecked] = useState<boolean[]>([])
   const [copyStatus, setCopyStatus] = useState("")
   const [reviewDate, setReviewDate] = useState("14 天后复盘")
-  const [intro, setIntro] = useState(true)
   const [reviewJoined, setReviewJoined] = useState(false)
   const [joinedDate, setJoinedDate] = useState("")
-
-  useEffect(() => {
-    const introDuration = prefersReducedMotion() ? 0 : 1250
-    const timer = window.setTimeout(() => setIntro(false), introDuration)
-    return () => window.clearTimeout(timer)
-  }, [])
 
   useEffect(() => {
     const initialize = window.setTimeout(() => {
@@ -152,7 +140,6 @@ function VerdictPageContent() {
     }
   }
 
-  const stamp = getStamp(verdict?.verdict || verdict?.summary || "")
 
   const joinReview = () => {
     if (reviewJoined) return
@@ -178,29 +165,21 @@ function VerdictPageContent() {
   }
 
   return (
-    <main className={`verdict-shell ${intro ? "" : "verdict-ready"}`}>
-      <Onboarding />
-      {intro && (
-        <div className="verdict-intro no-print" aria-hidden="true">
-          <div className="verdict-intro-ring" />
-          <div className="verdict-intro-gavel">
-            <span className="vg-head" />
-            <span className="vg-handle" />
-          </div>
-          <div className={`verdict-intro-stamp ${stamp.tone}`}>{stamp.label}</div>
-          <div className="verdict-intro-caption">法槌落定 · 本庭裁决如下</div>
-        </div>
-      )}
+    <main className="verdict-shell decision-verdict">
+      {verdict && <div className="court-verdict-opening no-print" aria-hidden="true">
+        <GavelDrawing className="court-verdict-gavel" />
+        <span>行动裁决</span>
+      </div>}
       <header className="verdict-header no-print">
-        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>ACTION VERDICT</small></span></Link>
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><BrandIcon /><span>问定 · 决策陪审团<small>ACTION VERDICT</small></span></Link>
         <div><button type="button" onClick={() => void copyVerdict()}>复制摘要</button><ExportArticle caseFile={caseFile as unknown as Record<string, unknown>} verdict={(verdict || {}) as unknown as Record<string, unknown>} witnesses={witnesses} insights={insights} label="导出知乎体长文" /><button type="button" onClick={() => window.print()}>打印 / 保存</button></div>
       </header>
       {copyStatus && <div className="copy-status no-print">{copyStatus}</div>}
 
       <article className="verdict-document">
-        <div className="verdict-topline"><span>问定 · DECISION JURY · 行动裁决书</span><span>{reviewDate}</span></div>
+        <div className="verdict-topline"><span>行动裁决书</span><span>复盘日期 · {reviewDate}</span></div>
         <section className="verdict-hero">
-          <div className="verdict-heading"><span className="file-kicker">THE COURT HAS REACHED A VERDICT</span><h1>{verdict?.verdict || "正在整理裁决……"}</h1><p>{verdict?.summary || "正在读取本案证据与看山笔记。"}</p></div>
+          <div className="verdict-heading"><h1>{verdict?.verdict || "正在整理裁决……"}</h1><p>{verdict?.summary || "正在读取本案证据与看山笔记。"}</p></div>
           <div className="verdict-mascot"><LiuKanshan pose="verdict" /><span>刘看山<br />证据引导员</span></div>
           <div className="verdict-seal" aria-hidden="true">行动<br />裁决</div>
         </section>
@@ -224,24 +203,24 @@ function VerdictPageContent() {
         </details>
 
         <section className="verdict-focus">
-          <span>{caseFile.focusQuestion ? "你最想得到的答案，先从这个问题开始" : "本次只验证这一个未知"}</span>
+          <span>这次要验证的问题</span>
           <h2>{verdict?.coreUnknown || `「${caseFile.reason || "当前判断"}」是否真的会转化为可观察行动？`}</h2>
         </section>
 
         <section className="experiment-card">
           <div className="experiment-card-head">
-            <div><span>THE ONLY NEXT MOVE / 现在只做这一件事</span><h2>7 天实验</h2></div>
-            <div className="source-count"><b>{witnesses.length}</b><span>位见证<br />{insights.length} 条入卷</span></div>
+            <h2>7 天实验</h2>
+            <span className="edition-experiment-sources">{witnesses.length} 份参考经历 · {insights.length} 条笔记</span>
           </div>
           <p className="experiment-primary">{verdict?.action || "正在整理最小实验……"}</p>
           <div className="experiment-thresholds">
-            <div className="pass"><span>达到这条线，才继续</span><p>{verdict?.successMetric || "分析中……"}</p></div>
-            <div className="stop"><span>碰到这条线，立即停</span><p>{verdict?.stopCondition || "分析中……"}</p></div>
+            <div className="pass"><span>继续条件</span><p>{verdict?.successMetric || "分析中……"}</p></div>
+            <div className="stop"><span>停止条件</span><p>{verdict?.stopCondition || "分析中……"}</p></div>
           </div>
         </section>
 
         <section className="branch-section">
-          <div className="branch-heading"><span>第 7 天怎么判断</span><h2>三种结果，只对应三种动作</h2></div>
+          <div className="branch-heading"><h2>第 7 天怎么决定</h2></div>
           <div className="branch-grid">
             <article className="if-pass"><span>达到通过线</span><p>{verdict?.branches?.ifPass || "小步追加投入，不立即做不可逆决定。"}</p></article>
             <article className="if-mixed"><span>结果在中间</span><p>{verdict?.branches?.ifMixed || "保留低成本验证，不扩大投入。"}</p></article>

@@ -1,5 +1,7 @@
 "use client"
 
+import BrandIcon from "../../brand-icon"
+
 import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
 import { Suspense, useState, startTransition } from "react"
@@ -66,15 +68,15 @@ function CaseQuestionInner() {
 
   return (
     <main className="home-shell question-shell">
-      <div className="question-dark-zone">
       <header className="site-header">
         <Link className="brand" href="/start" transitionTypes={["nav-back"]} aria-label="问定 · 决策陪审团首页">
-          <span className="brand-mark">问</span>
+          <BrandIcon />
           <span>问定 · 决策陪审团<small>DECISION JURY</small></span>
         </Link>
         <div className="header-meta"><span>知乎黑客松 S3</span><span>数字伙伴实验室</span></div>
       </header>
 
+      <div className="question-dark-zone">
       <section className="home-hero question-hero">
         <div className="hero-story">
           <div className="eyebrow"><span />第二步 / 填写问题</div>

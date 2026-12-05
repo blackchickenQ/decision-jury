@@ -1,5 +1,7 @@
 "use client"
 
+import BrandIcon from "../brand-icon"
+
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { startTransition } from "react"
@@ -37,7 +39,7 @@ export default function CaseSelectPage() {
     <main className="home-shell select-shell">
       <header className="site-header">
         <Link className="brand" href="/start" transitionTypes={["nav-back"]} aria-label="问定 · 决策陪审团首页">
-          <span className="brand-mark">问</span>
+          <BrandIcon />
           <span>问定 · 决策陪审团<small>DECISION JURY</small></span>
         </Link>
         <div className="header-meta"><span>知乎黑客松 S3</span><span>数字伙伴实验室</span></div>

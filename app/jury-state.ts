@@ -10,6 +10,7 @@ const RESULT_KEYS = [
   "jury_latest_round",
   "jury_excluded_urls",
   "jury_excluded_authors",
+  "jury_active_witness_start",
   "jury_warning",
 ]
 

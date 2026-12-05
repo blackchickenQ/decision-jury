@@ -2,8 +2,6 @@
 
 import { useEffect, useState } from "react"
 
-const STORAGE_KEY = "jury_onboarding_seen_v3"
-
 const STEPS = [
   {
     eyebrow: "01 / 它是什么",
@@ -30,17 +28,9 @@ export default function Onboarding({ onStartSample }: { onStartSample?: () => vo
   const [step, setStep] = useState(0)
 
   useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      if (!localStorage.getItem(STORAGE_KEY)) setOpen(true)
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [])
-
-  useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        localStorage.setItem(STORAGE_KEY, "1")
         setOpen(false)
       }
     }
@@ -48,10 +38,7 @@ export default function Onboarding({ onStartSample }: { onStartSample?: () => vo
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [open])
 
-  const markSeen = () => localStorage.setItem(STORAGE_KEY, "1")
-
   const close = () => {
-    markSeen()
     setOpen(false)
   }
 
@@ -61,7 +48,6 @@ export default function Onboarding({ onStartSample }: { onStartSample?: () => vo
   }
 
   const finish = () => {
-    markSeen()
     setOpen(false)
     onStartSample?.()
   }
@@ -98,7 +84,7 @@ export default function Onboarding({ onStartSample }: { onStartSample?: () => vo
               )}
             </div>
             {step === STEPS.length - 1 && onStartSample && (
-              <button className="guide-self-start" type="button" onClick={() => { markSeen(); setOpen(false) }}>
+              <button className="guide-self-start" type="button" onClick={close}>
                 我自己输入一个决定
               </button>
             )}

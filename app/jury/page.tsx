@@ -1,5 +1,8 @@
 "use client"
 
+import BrandIcon from "../brand-icon"
+import { GavelDrawing } from "../court-art"
+
 import Link from "next/link"
 import { Suspense, startTransition, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -553,7 +556,7 @@ function JuryPageContent() {
       {intro && (
         <div className="jury-intro" aria-hidden="true">
           <div className="intro-ring" />
-          <div className="intro-gavel"><span>审</span></div>
+          <GavelDrawing className="intro-gavel" />
           <div className="intro-title">庭 审 即 将 开 始</div>
           <div className="intro-line" />
         </div>
@@ -605,7 +608,7 @@ function JuryPageContent() {
         </div>
       )}
       <header className="jury-header">
-        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>HEARING ROOM</small></span></Link>
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><BrandIcon /><span>问定 · 决策陪审团<small>HEARING ROOM</small></span></Link>
         <div className="hearing-status"><span className="live-dot" />{MODE_NAMES[caseFile.mode]}审理中</div>
         <button className="text-link exit-link" type="button" onClick={exitCase}>退出本案</button>
       </header>

@@ -1,14 +1,15 @@
 "use client"
 
+import BrandIcon from "../brand-icon"
+
 import Link from "next/link"
-import { Suspense, startTransition, useEffect, useRef, useState } from "react"
+import { Suspense, startTransition, useEffect, useRef, useState, type CSSProperties } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
 import WitnessAvatar from "../witness-avatars"
 import WitnessSpotlight from "../witness-spotlight"
 import RoleAvatar from "../role-avatar"
 import { clearJuryResults, ensureJuryStateVersion } from "../jury-state"
-import Onboarding from "../onboarding"
 import { motionDelay, motionScrollBehavior } from "../motion"
 
 type Mode = "single" | "compare" | "premortem"
@@ -49,6 +50,11 @@ type Message = {
   objectionReason?: ObjectionReason
   inBoundary?: boolean
   synthesis?: boolean
+  answerTo?: string
+  changeCondition?: string
+  synthesisLimited?: boolean
+  counterOf?: { question: string; answer: string; condition?: string }
+  sourceWitnessIndices?: number[]
   // 知乎直答反方检察官的发言
   prosecutor?: boolean
   // 当事人收藏证物的审查结论
@@ -64,6 +70,8 @@ type Insight = { text: string; witness: string; round: number; evidenceQuote?: s
 type Strategy = "证据追问" | "适用性异议" | "行动追问"
 type SynthesisData = {
   answer: string
+  changeCondition?: string
+  limited?: boolean
 }
 type Focus = { coreUnknown: string; why: string; ignore: string[] }
 type RoundEvidenceItem = {
@@ -108,6 +116,24 @@ const EMPTY_CASE: CaseFile = { mode: "single", decision: "", reason: "", constra
 const normalizeQuote = (text: string) =>
   text.replace(/[\s，。！？；：、""''（）()【】\[\]—\-…·,.!?;:]/g, "")
 const formatSynthesis = (synthesis: SynthesisData) => synthesis.answer.trim()
+const SYNTHESIS_LABEL = "AI 合议席 · 回答你的问题（推理，不代表知乎作者）"
+
+function synthesisMessage(
+  question: string,
+  result: SynthesisData | null,
+  details: Pick<Message, "counterOf" | "sourceWitnessIndices"> = {},
+): Message {
+  return {
+    role: "guide",
+    synthesis: true,
+    who: "刘看山合议席",
+    answerTo: question,
+    text: result ? formatSynthesis(result) : "这一问我还没能整理出判断。证词都留在上面，你可以先翻原文，也可以让我再试一次。",
+    changeCondition: result?.changeCondition,
+    synthesisLimited: !result || result.limited,
+    ...details,
+  }
+}
 
 function getHints(mode: Mode) {
   if (mode === "compare") {
@@ -135,7 +161,16 @@ function HearingPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const caseToken = searchParams.get("case") || ""
-  const chatEnd = useRef<HTMLDivElement>(null)
+  const chatStream = useRef<HTMLDivElement>(null)
+  const questionInput = useRef<HTMLTextAreaElement>(null)
+  const firstQuestionStarted = useRef<string | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [activeWitnessStart, setActiveWitnessStart] = useState(0)
+  const [loadedCaseToken, setLoadedCaseToken] = useState<string | null>(null)
+  const [answerStage, setAnswerStage] = useState("")
+  const [arrivals, setArrivals] = useState<number[]>([])
+  const [alternateOpen, setAlternateOpen] = useState(false)
+  const [alternate, setAlternate] = useState("")
   const requestController = useRef<AbortController | null>(null)
   const tempSequence = useRef(0)
   const [caseFile, setCaseFile] = useState<CaseFile>(EMPTY_CASE)
@@ -179,6 +214,7 @@ function HearingPageContent() {
   const notesPanelRef = useRef<HTMLElement>(null)
   const notesCloseTimer = useRef<number | null>(null)
   const oauthResult = searchParams.get("oauth")
+  const shouldAskFirst = searchParams.get("ask") === "1"
   const shouldAutoSubmitEvidence = oauthResult === "success" && searchParams.get("evidence") === "1"
   const oauthSessionLost = oauthResult === "success" && zhihuOAuthStatus?.authorized === false
   const oauthErrorMessage = oauthResult === "error"
@@ -255,6 +291,7 @@ function HearingPageContent() {
 
   useEffect(() => {
     let cancelled = false
+    const initializationController = new AbortController()
     const initialize = window.setTimeout(() => {
     if (cancelled) return
     setLoading(true)
@@ -272,6 +309,7 @@ function HearingPageContent() {
     setRetryQuestion(null)
     setExcludedWitnessUrls([])
     setExcludedWitnessAuthors([])
+    setActiveWitnessStart(0)
     let currentCase = EMPTY_CASE
     try {
       const rawCase = localStorage.getItem("jury_case")
@@ -303,6 +341,8 @@ function HearingPageContent() {
       setExcludedWitnessUrls(Array.isArray(cachedExcludedUrls) ? cachedExcludedUrls : [])
       setExcludedWitnessAuthors(Array.isArray(cachedExcludedAuthors) ? cachedExcludedAuthors : [])
       if (cachedWitnesses.length && cachedMessages.length) {
+        const storedStart = Number(localStorage.getItem("jury_active_witness_start") || 0)
+        setActiveWitnessStart(Number.isInteger(storedStart) && storedStart >= 0 && storedStart < cachedWitnesses.length ? storedStart : 0)
         setWitnesses(cachedWitnesses)
         setMessages(cachedMessages)
         setInsights(cachedInsights)
@@ -310,6 +350,7 @@ function HearingPageContent() {
         setLatestRound(cachedRound)
         setAsked(Number(localStorage.getItem("jury_asked") || 0))
         setWarning(localStorage.getItem("jury_warning") || "")
+        setLoadedCaseToken(caseToken)
         setLoading(false)
         return
       }
@@ -321,56 +362,68 @@ function HearingPageContent() {
       const requestOptions = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: initializationController.signal,
         body: JSON.stringify({
-          query: currentCase.focusQuestion
+          query: currentCase.focusQuestion && currentCase.focusQuestion !== currentCase.decision
             ? `${currentCase.decision.slice(0, 50)} ${currentCase.focusQuestion.slice(0, 50)}`.trim().slice(0, 100)
             : `${currentCase.decision} ${currentCase.reason}`.slice(0, 100),
           caseFile: currentCase,
         }),
       }
-      const [searchResponse, focusResponse] = await Promise.all([
+      const [searchResponse, focusData] = await Promise.all([
         fetch("/api/search", requestOptions),
-        fetch("/api/focus", requestOptions),
+        currentCase.focusQuestion
+          ? Promise.resolve({})
+          : fetch("/api/focus", requestOptions)
+              .then((response) => response.json())
+              .catch(() => ({})),
       ])
       const data = await searchResponse.json()
       if (!searchResponse.ok) throw new Error(data.error || "证人传唤失败")
       const fetchedWitnesses = Array.isArray(data.witnesses) ? data.witnesses : []
       if (!fetchedWitnesses.length) throw new Error("没有找到可审理的证词，请换一个更具体的决定")
-      const focusData = await focusResponse.json().catch(() => ({}))
       const resolvedFocus: Focus = focusData.focus || {
-        coreUnknown: `「${currentCase.reason}」是否真的会转化为可观察的行动或付费？`,
-        why: "先验证决定所依赖的关键判断，而不是继续收集泛泛的行业信息。",
-        ignore: ["长期市场天花板", "没有行为证据的行业预测"],
+        coreUnknown: currentCase.focusQuestion || "这个决定最值得先验证什么？",
+        why: "先找与你的问题相关的经历，再核对它们是否适用于你的处境。",
+        ignore: [],
       }
+      if (cancelled) return
       setWitnesses(fetchedWitnesses)
       setFocus(resolvedFocus)
       setWarning([data.warning, focusData.warning].filter(Boolean).join(" "))
       setMessages([{
         role: "guide",
         text: currentCase.focusQuestion
-          ? `你写的问题会先原样交给全部证人：${currentCase.focusQuestion}。点击上方「直接问这个问题并查看 AI 回答」，刘看山会汇总证词；之后再追问适用边界和下一步行动。`
-          : `这次只审一个问题：${resolvedFocus.coreUnknown}。先完成找风险、拆边界、做实验三步；提问不设上限，之后仍可继续追问。`,
+          ? "案卷打开了。我先找找，谁真正遇过你说的这件事。"
+          : "案卷在这儿。先挑你最想问的那一点，我们从那里开始。",
       }])
     }
 
     void loadHearing()
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "网络错误，请重试"))
-      .finally(() => setLoading(false))
+      .catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "网络错误，请重试") })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadedCaseToken(caseToken)
+          setLoading(false)
+        }
+      })
     }, 0)
     return () => {
       cancelled = true
       window.clearTimeout(initialize)
+      initializationController.abort()
       requestController.current?.abort()
       requestController.current = null
     }
-  }, [caseToken, router])
+  }, [caseToken, loadAttempt, router])
 
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ behavior: motionScrollBehavior(), block: "nearest" })
+    const stream = chatStream.current
+    if (stream) stream.scrollTo({ top: stream.scrollHeight, behavior: motionScrollBehavior() })
   }, [messages, isTyping])
 
   useEffect(() => {
-    if (loading || !caseFile.decision || !witnesses.length) return
+    if (loading || loadedCaseToken !== caseToken || !caseFile.decision || !witnesses.length) return
     localStorage.setItem("jury_witnesses", JSON.stringify(witnesses))
     localStorage.setItem("jury_messages", JSON.stringify(messages.filter((message) => !message.thinking)))
     localStorage.setItem("jury_insights", JSON.stringify(insights))
@@ -378,16 +431,13 @@ function HearingPageContent() {
     localStorage.setItem("jury_latest_round", JSON.stringify(latestRound))
     localStorage.setItem("jury_excluded_urls", JSON.stringify(excludedWitnessUrls))
     localStorage.setItem("jury_excluded_authors", JSON.stringify(excludedWitnessAuthors))
+    localStorage.setItem("jury_active_witness_start", String(activeWitnessStart))
     localStorage.setItem("jury_asked", String(asked))
     localStorage.setItem("jury_warning", warning)
-  }, [asked, caseFile.decision, excludedWitnessAuthors, excludedWitnessUrls, focus, insights, latestRound, loading, messages, warning, witnesses])
+  }, [activeWitnessStart, asked, caseFile.decision, caseToken, excludedWitnessAuthors, excludedWitnessUrls, focus, insights, latestRound, loadedCaseToken, loading, messages, warning, witnesses])
 
   const replaceWitnesses = async () => {
-    if (isSearchingWitnesses) return
-    requestController.current?.abort()
-    requestController.current = null
-    setIsTyping(false)
-    setIsGenerating(false)
+    if (isSearchingWitnesses || isTyping || isGenerating || evidenceBusy || prosecutorBusy || objectionBusy) return
     const nextUrls = [...new Set([
       ...excludedWitnessUrls,
       ...witnesses.map((witness) => witness.sourceUrl || "").filter(Boolean),
@@ -414,20 +464,18 @@ function HearingPageContent() {
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "暂时无法换一批证人")
       const nextWitnesses = Array.isArray(data.witnesses) ? data.witnesses : []
-      if (nextWitnesses.length < 3) {
+      if (!nextWitnesses.length) {
         setError(data.warning || "没有找到更多不同的作者。可以换一个更具体的经历关键词再试。")
         return
       }
       setExcludedWitnessUrls(nextUrls)
       setExcludedWitnessAuthors(nextAuthors)
-      setWitnesses(nextWitnesses)
-      setMessages([{
+      setActiveWitnessStart(witnesses.length)
+      setWitnesses((previous) => [...previous, ...nextWitnesses])
+      setMessages((previous) => [...previous, {
         role: "guide",
-        text: `已换上一批新证人。本轮仍然只审：${focus?.coreUnknown || caseFile.reason}`,
+        text: `找到 ${nextWitnesses.length} 份新经历。之前的问答仍可查看，下一问会核对新材料。`,
       }])
-      setInsights([])
-      setLatestRound(null)
-      setAsked(0)
       setSearchHint("")
       setWarning("")
       localStorage.removeItem("jury_verdict")
@@ -441,7 +489,8 @@ function HearingPageContent() {
   const requestSynthesis = async (
     text: string,
     signal?: AbortSignal,
-    testimonies: { name: string; role?: string; reply: string; coverage: string; takeaway?: string }[] = [],
+    testimonies: { name: string; role?: string; reply: string; coverage: string; evidenceQuote?: string; isDemo?: boolean }[] = [],
+    counterOf?: Message["counterOf"],
   ): Promise<SynthesisData | null> => {
     try {
       const response = await fetch("/api/synthesize", {
@@ -450,14 +499,15 @@ function HearingPageContent() {
         body: JSON.stringify({
           question: text,
           caseFile: { ...caseFile, coreUnknown: focus?.coreUnknown || "" },
-          witnesses,
+          witnesses: witnesses.slice(activeWitnessStart),
           testimonies,
+          counterOf,
           history: messages.slice(-8),
         }),
         signal,
       })
       const data = await response.json()
-      if (!response.ok || !data.synthesis) return null
+      if (!response.ok || typeof data.synthesis?.answer !== "string" || !data.synthesis.answer.trim()) return null
       if (data.warning) setWarning(String(data.warning))
       return data.synthesis as SynthesisData
     } catch {
@@ -478,8 +528,7 @@ function HearingPageContent() {
     const text = question.trim()
     if (!text) return setError("先写一个具体问题。")
     if (!witnesses.length) return setError("证人尚未就位，请稍后重试。")
-    if (isTyping || isGenerating) return setError("上一条回答仍在生成，请稍等或点击取消。")
-    requestController.current?.abort()
+    if (requestController.current || isTyping || isGenerating || isSearchingWitnesses) return
     const controller = new AbortController()
     requestController.current = controller
     const nextAsked = asked + 1
@@ -492,14 +541,19 @@ function HearingPageContent() {
       focusQuestion: isFocusQuestion,
     }])
     setIsTyping(true)
+    setArrivals([])
+    setAnswerStage("我去翻翻这些经历")
 
     try {
-      let results: WitnessResult[] = await Promise.all(witnesses.map(async (currentWitness, witnessIndex) => {
+      let completed = 0
+      const activeWitnesses = witnesses.slice(activeWitnessStart)
+      const results: WitnessResult[] = await Promise.all(activeWitnesses.map(async (currentWitness, index) => {
+        const witnessIndex = activeWitnessStart + index
         try {
           const response = await fetch("/api/debate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: controller.signal,
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(28000)]),
             body: JSON.stringify({
               witness: currentWitness,
               userMessage: text,
@@ -511,6 +565,7 @@ function HearingPageContent() {
           })
           const data = await response.json() as DebateData & { detail?: string; error?: string }
           if (!response.ok) throw new Error(data.detail || data.error || "对质暂时失败")
+          if (!controller.signal.aborted) setArrivals((previous) => [...previous, witnessIndex])
           return { witness: currentWitness, witnessIndex, data }
         } catch (reason: unknown) {
           return {
@@ -518,85 +573,29 @@ function HearingPageContent() {
             witnessIndex,
             error: reason instanceof Error ? reason.message : "回应失败",
           }
+        } finally {
+          completed += 1
+          if (!controller.signal.aborted) setAnswerStage(`翻到第 ${completed} 份，共 ${activeWitnesses.length} 份`)
         }
       }))
       if (controller.signal.aborted) return
-
-      let expandedWitnessCount = 0
-      if (!results.some(hasUsefulCoverage)) {
-        const currentUrls = witnesses.map((witness) => witness.sourceUrl || "").filter(Boolean)
-        const currentAuthors = witnesses.map((witness) => witness.tag).filter(Boolean)
-        const expansion = await fetch("/api/search", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            query: `${caseFile.decision.slice(0, 45)} ${caseFile.focusQuestion?.slice(0, 30) || text}`.slice(0, 100),
-            caseFile,
-            excludeUrls: [...new Set([...excludedWitnessUrls, ...currentUrls])],
-            excludeAuthors: [...new Set([...excludedWitnessAuthors, ...currentAuthors])],
-            allowDemoFill: false,
-          }),
-        })
-        const expansionData = await expansion.json().catch(() => ({}))
-        const newWitnesses: Witness[] = expansion.ok && Array.isArray(expansionData.witnesses)
-          ? expansionData.witnesses.slice(0, 3)
-          : []
-        if (newWitnesses.length) {
-          const offset = witnesses.length
-          const extraResults: WitnessResult[] = await Promise.all(newWitnesses.map(async (currentWitness, index) => {
-            try {
-              const response = await fetch("/api/debate", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                signal: controller.signal,
-                body: JSON.stringify({
-                  witness: currentWitness,
-                  userMessage: text,
-                  history: messages.slice(-12),
-                  caseFile: { ...caseFile, coreUnknown: focus?.coreUnknown || "" },
-                  strategy: method,
-                  round: nextAsked,
-                }),
-              })
-              const data = await response.json() as DebateData & { detail?: string; error?: string }
-              if (!response.ok) throw new Error(data.detail || data.error || "增补证人对质失败")
-              return { witness: currentWitness, witnessIndex: offset + index, data }
-            } catch (reason: unknown) {
-              return {
-                witness: currentWitness,
-                witnessIndex: offset + index,
-                error: reason instanceof Error ? reason.message : "增补证人回应失败",
-              }
-            }
-          }))
-          if (controller.signal.aborted) return
-          results = [...results, ...extraResults]
-          expandedWitnessCount = newWitnesses.length
-          setWitnesses((previous) => [...previous, ...newWitnesses])
-          setExcludedWitnessUrls((previous) => [...new Set([...previous, ...currentUrls])])
-          setExcludedWitnessAuthors((previous) => [...new Set([...previous, ...currentAuthors])])
-          setMessages((previous) => [...previous, {
-            role: "guide",
-            text: `现有证人都没有覆盖这个问题，已自动增补 ${newWitnesses.length} 位不同作者继续追问。`,
-          }])
-        }
-      }
 
       const suitable = results.filter(hasUsefulCoverage).sort((a, b) => {
         if (a.data?.coverage === b.data?.coverage) return a.witnessIndex - b.witnessIndex
         return a.data?.coverage === "direct" ? -1 : 1
       })
       const failed = results.filter((result) => result.error).length
+      setAnswerStage("让我把能用的线索拢一拢")
       const synthesisPromise = requestSynthesis(
         text,
-        controller.signal,
-        results.map((result) => ({
+        AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]),
+        suitable.map((result) => ({
           name: result.witness.name,
           role: result.witness.role,
-          reply: result.data?.reply || result.error || "",
+          reply: result.data?.reply || "",
           coverage: result.data?.coverage || "none",
-          takeaway: result.data?.takeaway,
+          evidenceQuote: result.data?.evidenceQuote,
+          isDemo: result.witness.isDemo,
         })),
       )
       const newInsights: Insight[] = []
@@ -632,80 +631,53 @@ function HearingPageContent() {
       setLatestRound(roundEvidence)
 
       if (suitable.length) {
-        const totalWitnessCount = results.length
-        const notCovered = Math.max(0, totalWitnessCount - suitable.length - failed)
+        const hasDirect = suitable.some((result) => result.data?.coverage === "direct")
         let appearOrder = 0
 
-        for (const result of suitable) {
+        const testimonyMessages = suitable.map((result): Message => {
           const data = result.data as DebateData
           const takeaway = data.takeaway || "这条经历只能作为局部证据，仍需结合你的限制条件判断。"
           const quote = data.evidenceQuote?.trim()
           const duplicate = Boolean(quote && priorQuotes.has(normalizeQuote(quote)))
-          const tempId = `thinking-${nextAsked}-${result.witnessIndex}`
-
-          // 证人上台：弹出大幅动作立绘
-          setSpotlight({
-            witnessIndex: result.witnessIndex,
-            name: result.witness.name,
-            role: result.witness.role || "证人",
-            tag: result.witness.tag || "",
-          })
-          setSpotActive(true)
-          setMessages((previous) => [...previous, {
-            role: "witness",
-            text: "正在回想那段经历……",
-            who: result.witness.name,
-            witnessIndex: result.witnessIndex,
-            thinking: true,
-            tempId,
-          }])
-
-          await motionDelay(520)
-
-          setMessages((previous) => previous.map((message) => message.tempId === tempId
-            ? {
-                role: "witness",
-                text: data.reply || "",
-                who: result.witness.name,
-                witnessIndex: result.witnessIndex,
-                coverage: data.coverage === "direct" ? "direct" : "partial",
-                evidenceQuote: data.evidenceQuote,
-                duplicate,
-                appearOrder: appearOrder++,
-              }
-            : message))
-
           if (!duplicate) {
             newInsights.push({ text: takeaway, witness: result.witness.name, round: nextAsked, evidenceQuote: data.evidenceQuote })
+            if (quote) priorQuotes.add(normalizeQuote(quote))
           }
-
-          await motionDelay(140)
-          setSpotActive(false)
-        }
+          return {
+            role: "witness",
+            text: data.reply || "",
+            who: result.witness.name,
+            witnessIndex: result.witnessIndex,
+            coverage: data.coverage === "direct" ? "direct" : "partial",
+            evidenceQuote: data.evidenceQuote,
+            duplicate,
+            appearOrder: appearOrder++,
+          }
+        })
+        setMessages((previous) => [...previous, ...testimonyMessages])
 
         const synthesis = await synthesisPromise
         if (controller.signal.aborted) return
-        setMessages((previous) => [...previous, {
-          role: "guide",
-          text: newInsights.length
-            ? `本轮已同题核对 ${totalWitnessCount} 位证人${expandedWitnessCount ? `（自动增补 ${expandedWitnessCount} 位）` : ""}，采纳 ${suitable.length} 份相关回应，其中 ${newInsights.length} 条形成新笔记${notCovered > 0 ? `，${notCovered} 位证人的经历未覆盖此问题` : ""}${failed > 0 ? `，${failed} 位回应失败` : ""}。只有新入卷证据会参与最终裁决。`
-            : "本轮回应复用了已经入卷的原文，没有新增笔记；这回合已经计入进度。下一问请聚焦时间、成本、失败信号或适用边界，避免重复同一结论。",
-          appearOrder: appearOrder++,
-        }])
-        if (synthesis) {
+        if (!newInsights.length || !hasDirect) {
           setMessages((previous) => [...previous, {
             role: "guide",
-            synthesis: true,
-            who: "刘看山合议席",
-            text: formatSynthesis(synthesis),
-            appearOrder: appearOrder++,
+            text: !newInsights.length
+              ? "这次翻到的还是前面那几段。如果你想继续查，不妨换一个前提，看看结论会不会变。"
+              : "有些经历只答到了边上。下面的判断还需要你自己的情况来印证。",
           }])
+        }
+        setMessages((previous) => [...previous, synthesisMessage(text, synthesis, {
+          sourceWitnessIndices: suitable.map((result) => result.witnessIndex),
+        })])
+        if (synthesis && !synthesis.limited) {
           newInsights.push({
             text: synthesis.answer,
             witness: "刘看山合议席",
             round: nextAsked,
             kind: "synthesis",
           })
+        } else {
+          setRetryQuestion({ text, method })
         }
         if (newInsights.length) setInsights((previous) => [...previous, ...newInsights])
         setAsked(nextAsked)
@@ -715,19 +687,14 @@ function HearingPageContent() {
         const synthesis = await synthesisPromise
         if (controller.signal.aborted) return
         const notice = failed === results.length
-          ? "本轮证人接口暂时失败，已改由合议席基于现有案卷作答。"
-          : `${results.length} 位证人都没有覆盖这个问题，已尝试自动增补搜索，下面由陪审团合议直接回答。`
+          ? "这次没能翻到证词。等会儿可以再试。"
+          : "手边这批经历没说到你问的那一点。你可以换一批来源，接着查。"
         setMessages((previous) => [
           ...previous,
           { role: "guide", text: notice },
-          ...(synthesis ? [{
-            role: "guide" as const,
-            synthesis: true,
-            who: "刘看山合议席",
-            text: formatSynthesis(synthesis),
-          }] : []),
+          synthesisMessage(text, synthesis),
         ])
-        if (synthesis) {
+        if (synthesis && !synthesis.limited) {
           setInsights((previous) => [...previous, {
             text: synthesis.answer,
             witness: "刘看山合议席",
@@ -736,11 +703,11 @@ function HearingPageContent() {
           }])
           setAsked(nextAsked)
         } else {
-          setError("证人都没有覆盖这个问题，合议也暂时不可用，请稍后重试或换一个关键词。")
+          setRetryQuestion({ text, method })
         }
         if (failed) {
           setRetryQuestion({ text, method })
-          setError("部分证人回应失败；合议席已补做回答，也可以重试获取证词。")
+          if (synthesis && !synthesis.limited) setError("部分经历未能核对，可以重试或换一批来源。")
         }
       }
     } catch (reason: unknown) {
@@ -748,7 +715,7 @@ function HearingPageContent() {
       setRetryQuestion({ text, method })
       setError(reason instanceof Error ? reason.message : "对质失败，请重试")
       setSpotActive(false)
-      setMessages((previous) => [...previous, { role: "guide", text: "这次发问没有入卷，可以原样重试，或先换一个问题。" }])
+      setMessages((previous) => [...previous, synthesisMessage(text, null)])
     } finally {
       if (requestController.current === controller) {
         requestController.current = null
@@ -757,43 +724,56 @@ function HearingPageContent() {
     }
   }
 
-  const askGuide = async (question: string) => {
+  useEffect(() => {
+    if (!shouldAskFirst || loading || !caseFile.focusQuestion || !witnesses.length) return
+    if (firstQuestionStarted.current === caseToken || loadedCaseToken !== caseToken) return
+    const timer = window.setTimeout(() => {
+      firstQuestionStarted.current = caseToken
+      const params = new URLSearchParams(window.location.search)
+      params.delete("ask")
+      window.history.replaceState(null, "", `?${params.toString()}`)
+      if (!messages.some((message) => message.role === "user")) {
+        void sendQuestion(caseFile.focusQuestion || "", "证据追问", true)
+      }
+    }, 0)
+    return () => window.clearTimeout(timer)
+    // Only start the first round when the case is ready, never after a regular render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shouldAskFirst, loading, caseFile.focusQuestion, witnesses.length, caseToken, loadedCaseToken])
+
+  const askGuide = async (question: string, counterOf?: Message["counterOf"]) => {
     const text = question.trim()
     if (!text) return setError("先写一个具体问题。")
-    if (isTyping || isGenerating) return setError("上一条回答仍在生成，请稍等或点击取消。")
-    requestController.current?.abort()
+    if (requestController.current || isTyping || isGenerating || isSearchingWitnesses) return
     const controller = new AbortController()
     requestController.current = controller
     const nextAsked = asked + 1
-    setInput("")
     setError("")
     setMessages((previous) => [...previous, { role: "user", text: `【综合研判】${text}` }])
+    setArrivals([])
     setIsTyping(true)
     try {
-      const synthesis = await requestSynthesis(text, controller.signal)
-      if (!synthesis) throw new Error("合议席暂时不可用，请稍后重试")
+      setAnswerStage("正在整理判断与证据缺口")
+      const synthesis = await requestSynthesis(text, AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]), [], counterOf)
+      if (controller.signal.aborted) return
       setLatestRound({
         round: nextAsked,
         question: text,
         strategy: "综合研判",
         items: witnesses.map((_, witnessIndex) => ({ witnessIndex, status: "none" })),
       })
-      setMessages((previous) => [...previous, {
-        role: "guide",
-        synthesis: true,
-        who: "刘看山合议席",
-        text: formatSynthesis(synthesis),
-      }])
-      setInsights((previous) => [...previous, {
+      setMessages((previous) => [...previous, synthesisMessage(text, synthesis, { counterOf })])
+      if (synthesis && !synthesis.limited) setInsights((previous) => [...previous, {
         text: synthesis.answer,
         witness: "刘看山合议席",
         round: nextAsked,
         kind: "synthesis",
       }])
-      setAsked(nextAsked)
+      if (synthesis && !synthesis.limited) setAsked(nextAsked)
     } catch (reason: unknown) {
       if (controller.signal.aborted) return
       setError(reason instanceof Error ? reason.message : "合议失败，请稍后重试")
+      setMessages((previous) => [...previous, synthesisMessage(text, null, { counterOf })])
     } finally {
       if (requestController.current === controller) {
         requestController.current = null
@@ -958,6 +938,7 @@ function HearingPageContent() {
   const cancelCurrentRequest = () => {
     requestController.current?.abort()
     requestController.current = null
+    setMessages((previous) => previous.filter((message) => !message.thinking))
     setIsTyping(false)
     setError("本轮生成已取消，可以重新发问。")
   }
@@ -965,6 +946,7 @@ function HearingPageContent() {
   const fillApplicabilityQuestion = () => {
     setStrategy("适用性异议")
     setInput("我认为这些经历未必适用于我，因为我的情况是 ")
+    questionInput.current?.focus()
   }
 
   const openObjection = (messageIndex: number, message: Message) => {
@@ -987,14 +969,20 @@ function HearingPageContent() {
   }
 
   const submitObjection = async () => {
-    if (!objectionTarget || !objectionReason || objectionBusy) return
+    if (!objectionTarget || !objectionReason || objectionBusy || requestController.current) return
     const target = objectionTarget
     const reason = objectionReason
     const note = objectionNote.trim()
     const witness = witnesses[target.witnessIndex]
     if (!witness) return
+    const question = `针对「${target.quote.slice(0, 180)}」提出「${reason}」的异议${note ? `，我的情况是：${note}` : ""}。这条证词仍适用吗？`
+    const controller = new AbortController()
+    requestController.current = controller
 
     setObjectionBusy(true)
+    setIsTyping(true)
+    setArrivals([])
+    setAnswerStage("正在核对这条证词的适用边界")
     // 用户反对的气泡先入流
     setMessages((previous) => [...previous, {
       role: "user",
@@ -1008,6 +996,7 @@ function HearingPageContent() {
       const response = await fetch("/api/objection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(28000)]),
         body: JSON.stringify({
           witness,
           reason,
@@ -1038,6 +1027,7 @@ function HearingPageContent() {
         tempId,
       }])
       await motionDelay(520)
+      if (controller.signal.aborted) return
 
       const covered = data.coverage !== "none"
       setMessages((previous) => previous.map((message) => message.tempId === tempId
@@ -1056,6 +1046,7 @@ function HearingPageContent() {
 
       await motionDelay(180)
       setSpotActive(false)
+      if (controller.signal.aborted) return
 
       // 只有正面回应（有 boundary 依据）才记入案卷，不计入三回合
       if (covered && data.takeaway) {
@@ -1066,14 +1057,30 @@ function HearingPageContent() {
           evidenceQuote: data.evidenceQuote,
         }])
       }
+      setAnswerStage("刘看山正在整理这条异议")
+      const synthesis = await requestSynthesis(question, AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]), covered ? [{
+        name: witness.name,
+        role: witness.role,
+        reply: String(data.reply || ""),
+        coverage: data.coverage,
+        evidenceQuote: data.evidenceQuote,
+        isDemo: witness.isDemo,
+      }] : [])
+      if (controller.signal.aborted) return
+      setMessages((previous) => [...previous, synthesisMessage(question, synthesis, {
+        sourceWitnessIndices: covered ? [target.witnessIndex] : [],
+      })])
     } catch (reason2: unknown) {
+      if (controller.signal.aborted) return
       setError(reason2 instanceof Error ? reason2.message : "反对回应失败，请重试")
       setSpotActive(false)
-      setMessages((previous) => [...previous, {
-        role: "guide",
-        text: "这次反对没有拿到回应，可以换个证人再试。",
-      }])
+      setMessages((previous) => [...previous, synthesisMessage(question, null)])
     } finally {
+      if (requestController.current === controller) {
+        requestController.current = null
+        setIsTyping(false)
+      }
+      setSpotActive(false)
       setObjectionBusy(false)
     }
   }
@@ -1116,13 +1123,24 @@ function HearingPageContent() {
   const changeDecision = () => {
     clearJuryResults()
     startTransition(() => {
-      router.replace("/case")
+      router.replace("/start")
     })
   }
 
   const hints = getHints(caseFile.mode)
-  const currentRound = asked + 1
   const taskIndex = asked % 3
+  const latestAnswer = messages.findLast((message) => message.synthesis && message.answerTo)
+  const counterBase = messages.findLast((message) => message.synthesis && !message.synthesisLimited && !message.counterOf)
+  const runCounter = (condition?: string) => {
+    if (!counterBase) return
+    const question = counterBase.answerTo || caseFile.focusQuestion || caseFile.decision
+    const followUp = condition
+      ? `原问题：「${question}」。如果把我的情况改成「${condition}」，原判断还成立吗？说明哪条前提变了、接下来核对什么。`
+      : `针对「${question}」，最可能推翻这个判断的反例是什么？`
+    setAlternateOpen(false)
+    setAlternate("")
+    void askGuide(followUp, { question, answer: counterBase.text, condition })
+  }
   const taskLabels = ["找死因", "拆边界", "做实验"]
   const guideText = asked >= 3
     ? `核心三问已完成，已入卷 ${insights.length} 条记录。你仍可以继续追问，新证据会持续入卷；随时可以生成实验卡。`
@@ -1131,8 +1149,7 @@ function HearingPageContent() {
       : "每个问题都会询问全部证人。我会只保留相关回应，并整理成能用于裁决的笔记。"
 
   return (
-    <main className="jury-shell jury-page-enter hearing-shell">
-      <Onboarding />
+    <main className="jury-shell hearing-shell decision-hearing">
       {objectionTarget && (
         <div className="objection-overlay" role="dialog" aria-modal="true" aria-label="提出反对" onClick={closeObjection}>
           <div className="objection-modal" onClick={(event) => event.stopPropagation()}>
@@ -1179,18 +1196,32 @@ function HearingPageContent() {
         </div>
       )}
       <header className="jury-header">
-        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><span className="brand-mark">问</span><span>问定 · 决策陪审团<small>HEARING ROOM</small></span></Link>
+        <Link className="brand" href="/start" transitionTypes={["nav-back"]}><BrandIcon /><span>问定 · 决策陪审团<small>HEARING ROOM</small></span></Link>
         <div className="hearing-status"><span className="live-dot" />{MODE_NAMES[caseFile.mode]}审理中</div>
-        <button className="text-link exit-link" type="button" onClick={changeDecision}>修改决定</button>
+        <div className="edition-header-actions">
+          {!loading && witnesses.length > 0 && <button
+            ref={notesFabRef}
+            className={`notes-fab ${notesOpen ? "open" : ""}`}
+            type="button"
+            onClick={toggleNotes}
+            aria-label={notesOpen ? "收起看山笔记" : "展开看山笔记"}
+            aria-expanded={notesOpen}
+            aria-controls={notesOpen ? "notes-float-panel" : undefined}
+          >
+            <span className="notes-fab-label">笔记</span>
+            <b className="notes-fab-count">{insights.length}</b>
+          </button>}
+          <button className="text-link exit-link" type="button" onClick={changeDecision}>修改决定</button>
+        </div>
       </header>
 
       <section className="case-strip">
-        <div><span>本案决定</span><strong>{caseFile.decision || "正在读取案卷……"}</strong></div>
+        <div><span>{caseFile.focusQuestion === caseFile.decision ? "你的问题" : "本案决定"}</span><strong>{caseFile.decision || "正在读取案卷……"}</strong></div>
         {caseFile.reason && <div className="case-reason"><span>你目前的想法</span><p>{caseFile.reason}</p></div>}
         {caseFile.options?.length === 2 && <div className="case-options"><span>A</span>{caseFile.options[0]}<span>B</span>{caseFile.options[1]}</div>}
       </section>
 
-      {!loading && focus && (
+      {!loading && focus && !asked && !isTyping && !latestAnswer && !shouldAskFirst && (
         <section className="focus-panel">
           <div>
             <span>{caseFile.focusQuestion ? "你最想先弄清楚的问题" : "本轮只审一个问题"}</span>
@@ -1208,10 +1239,10 @@ function HearingPageContent() {
             )}
             {caseFile.focusQuestion && <small className="focus-ask-note">原问题会交给全部证人；答复会标出证词原文和证据不足之处。</small>}
           </div>
-          <details>
+          {focus.ignore.length > 0 && <details>
             <summary>本轮暂不讨论</summary>
             <ul>{focus.ignore.map((item) => <li key={item}>{item}</li>)}</ul>
-          </details>
+          </details>}
         </section>
       )}
 
@@ -1245,6 +1276,12 @@ function HearingPageContent() {
           <LiuKanshan pose="thinking" />
           <div><span className="file-kicker">SUMMONING WITNESSES</span><h1>刘看山正在传唤证人</h1><p>寻找与「{caseFile.decision}」相关的知乎真实经历，并把原文装订进案卷。</p><div className="loading-line"><span /></div></div>
         </section>
+      ) : !witnesses.length ? (
+        <section className="edition-retry">
+          <h1>暂时没找到可核对的经历</h1>
+          <p>可以重试，或把问题补成一个更具体的决定。</p>
+          <button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>重新找经历</button>
+        </section>
       ) : (
         <>
         {spotlight && (
@@ -1259,18 +1296,16 @@ function HearingPageContent() {
         <div className="jury-layout hearing-layout">
           <aside className="hearing-witness-rail" aria-label="出庭证人">
             <div className="hearing-witness-heading">
-              <span>WITNESS RECORD</span>
-              <h2>证人席</h2>
-              <p>{witnesses.length} 位证人 · 同题作答</p>
+              <h2>参考经历</h2>
+              <p>{witnesses.length - activeWitnessStart} 份材料</p>
             </div>
             <div className="hearing-witness-list">
-              {witnesses.map((witness, index) => (
+              {witnesses.slice(activeWitnessStart).map((witness, index) => (
                 <article className="hearing-witness-slip" key={`${witness.name}-${index}`}>
                   <WitnessAvatar index={index} />
                   <div>
-                    <span>证词 {String(index + 1).padStart(2, "0")}</span>
                     <strong>{witness.name}</strong>
-                    <p>{witness.role || "经历核对"}</p>
+                    <p>{witness.isDemo ? "演示材料" : witness.role || "知乎经历"}</p>
                   </div>
                 </article>
               ))}
@@ -1278,11 +1313,20 @@ function HearingPageContent() {
           </aside>
           <section className="hearing-panel">
             <div className="hearing-panel-head">
-              <div><span>第 {currentRound} 问{asked >= 3 ? " · 核心三问已完成，可继续追问" : ""}</span><h2>{witnesses.length} 位证人共同回答，合议席给出结论</h2></div>
-              <button type="button" onClick={fillApplicabilityQuestion} disabled={isTyping}>质疑适用性</button>
+              <div className="court-host">
+                <LiuKanshan pose={isTyping ? "thinking" : "guide"} className="court-host-portrait" />
+                <div><span>刘看山主持</span><h2>案卷里怎么说</h2></div>
+              </div>
             </div>
+            {isTyping && arrivals.length > 0 && (
+              <ol className="court-arrivals" aria-label="本轮已回应的证人">
+                {arrivals.map((index) => <li key={index}>
+                  <WitnessAvatar index={index} /><span>{witnesses[index]?.name}</span>
+                </li>)}
+              </ol>
+            )}
             <details className="witness-refine hearing-witness-refine">
-              <summary>这些经历不是我想要的？换一批</summary>
+              <summary>找其他经历</summary>
               <p>补充更想看的经历类型，例如“失败”“成本”“获客”或“转行”。</p>
               <div>
                 <input
@@ -1298,8 +1342,33 @@ function HearingPageContent() {
               </div>
             </details>
 
-            <div className="chat-stream">
-              {messages.filter((message) => !message.note).map((message, index) => {
+            <div className="chat-stream" ref={chatStream} aria-label="追问与证词记录" tabIndex={0}>
+              {messages.map((message, index) => {
+                if (message.note) return null
+                if (message.synthesis) {
+                  const sourceIndices = message.sourceWitnessIndices || (
+                    message === latestAnswer && latestRound && message.answerTo === latestRound.question
+                      ? latestRound.items.filter((item) => item.status === "direct" || item.status === "partial").map((item) => item.witnessIndex)
+                      : []
+                  )
+                  const sources = sourceIndices.map((id) => witnesses[id]).filter((witness) => witness?.sourceUrl && !witness.isDemo)
+                  return <article key={index} className="edition-answer court-ruling" aria-label={SYNTHESIS_LABEL}>
+                    <div className="court-ruling-cap"><LiuKanshan className="court-ruling-portrait" /><p className="edition-answer-label">{SYNTHESIS_LABEL}</p></div>
+                    {message.counterOf && <p className="court-ruling-tag">{message.counterOf.condition ? "条件对比" : "假设推演"}</p>}
+                    {message.answerTo && <h3>{message.answerTo}</h3>}
+                    <p className="edition-answer-text">{message.text}</p>
+                    {message.counterOf && <details className="edition-sources">
+                      <summary>推演前的判断</summary><p>{message.counterOf.answer}</p>
+                    </details>}
+                    {message.changeCondition && <div className="edition-condition">
+                      <strong>看到什么，就该改主意</strong><p>{message.changeCondition}</p>
+                    </div>}
+                    {sources.length > 0 && <details className="edition-sources">
+                      <summary>本轮有回应的知乎原文（{sources.length}）</summary>
+                      <ul>{sources.map((witness, sourceIndex) => <li key={sourceIndex}><a href={witness.sourceUrl} target="_blank" rel="noreferrer">{witness.title || witness.name} ↗</a></li>)}</ul>
+                    </details>}
+                  </article>
+                }
                 const isObjectionReply = message.role === "witness" && message.objection && !message.thinking
                 const canObject = message.role === "witness" && !message.thinking && !message.objection && !isTyping && !isGenerating && !objectionBusy
                 const collapsedWitness = message.role === "witness" && !message.objection && (message.coverage === "partial" || message.duplicate)
@@ -1327,8 +1396,6 @@ function HearingPageContent() {
                             <span className="message-who prosecutor-who">反方检察官 · 知乎直答 · 不代表证人立场</span>
                           ) : message.evidence ? (
                             <span className="message-who evidence-who">证物审查 · 当事人收藏</span>
-                          ) : message.synthesis ? (
-                            <span className="message-who">AI 合议席 · 回答你的问题（推理，不代表知乎作者）</span>
                           ) : (
                             <span className="message-who">{message.note ? "刘看山的看山笔记" : "刘看山 · 主持"}</span>
                           )}
@@ -1350,7 +1417,8 @@ function HearingPageContent() {
                 )
                 if (collapsedWitness) {
                   return (
-                    <details key={index} className="message-row witness reasoning-fold">
+                    <details key={index} className={`message-row witness reasoning-fold ${message.appearOrder === undefined ? "" : "court-testimony-enter"}`}
+                      style={{ "--testimony-order": message.appearOrder ?? 0 } as CSSProperties}>
                       <summary>
                         <span>{message.who} · 部分相关</span>
                         <small>{message.duplicate ? "重复引用 · 查看" : "查看证词与推理"}</small>
@@ -1365,11 +1433,12 @@ function HearingPageContent() {
                 return (
                   <div
                     key={index}
-                    className={`message-row ${message.role} ${message.note ? "note" : ""} ${message.objection ? "objection" : ""} ${message.synthesis ? "synthesis" : ""} ${message.appearOrder !== undefined ? "message-enter" : ""}`}
+                    className={`message-row ${message.role} ${message.objection ? "objection" : ""} ${message.appearOrder === undefined ? "" : "court-testimony-enter"}`}
+                    style={{ "--testimony-order": message.appearOrder ?? 0 } as CSSProperties}
                   >
                     {message.role === "guide" && (
                       <RoleAvatar
-                        kind={message.synthesis ? "synthesis" : message.prosecutor ? "prosecutor" : message.evidence ? "evidence" : message.note ? "note" : "guide"}
+                        kind={message.prosecutor ? "prosecutor" : message.evidence ? "evidence" : "guide"}
                         className="guide-avatar"
                       />
                     )}
@@ -1378,20 +1447,21 @@ function HearingPageContent() {
                   </div>
                 )
               })}
-              {isTyping && (
-                <div className="message-row witness"><div className="message-bubble typing"><span className="message-who">刘看山正在请 {witnesses.length} 位证人依次发言…</span><div><i /><i /><i /></div></div></div>
-              )}
-              <div ref={chatEnd} />
+              {isTyping && <div className="court-ruling-pending" role="status">
+                <LiuKanshan pose="thinking" className="court-ruling-portrait" />
+                <div><strong>{SYNTHESIS_LABEL}</strong><p>{answerStage}…</p></div>
+              </div>}
             </div>
 
             <div className="question-workbench">
-              <div className="round-task-card">
-                <div><span>本轮任务 · {taskLabels[taskIndex]}（第 {currentRound} 问）</span><p>{witnesses.length} 位证人同题作答，答完后合议席直接给出结论。提问不设上限，核心三问之后仍可继续追问。</p></div>
+              {!isTyping && !shouldAskFirst && <div className="round-task-card">
+                <div><span>还可以问</span><p>{hints[taskIndex]}</p></div>
                 <button type="button" disabled={isTyping || isGenerating || isSearchingWitnesses} onClick={() => { setStrategy(STRATEGIES[taskIndex]); void sendQuestion(hints[taskIndex], STRATEGIES[taskIndex]) }}>
-                  {STRATEGIES[taskIndex]}
+                  就问这句
                 </button>
-                <strong>{hints[taskIndex]}</strong>
-              </div>
+              </div>}
+              <details className="edition-extra">
+                <summary>更多证据工具</summary>
               <div className="court-actions">
                 <div className={`oauth-evidence-status ${zhihuOAuthStatus?.authorized ? "connected" : ""}`}>
                   <i aria-hidden="true" />
@@ -1437,53 +1507,59 @@ function HearingPageContent() {
                 </button>
                 <small>收藏证物只读取你授权的近期公开收藏；OAuth 凭证仅保存在本站后端内存，不计入提问轮次。</small>
               </div>
+              </details>
+              <div className="court-tools" aria-label="追问玩法">
+                <button type="button" disabled={!counterBase || isTyping || isGenerating || isSearchingWitnesses} onClick={() => runCounter()}>推演反例</button>
+                <button type="button" disabled={!counterBase || isTyping || isGenerating || isSearchingWitnesses}
+                  aria-expanded={alternateOpen} onClick={() => setAlternateOpen((open) => !open)}>换个前提</button>
+                <button type="button" disabled={isTyping || isGenerating} onClick={fillApplicabilityQuestion}>质疑适用性</button>
+                {latestAnswer?.synthesisLimited && latestAnswer.answerTo && !isTyping && (
+                  <button type="button" disabled={isGenerating || isSearchingWitnesses} onClick={() => {
+                    const question = latestAnswer.answerTo || ""
+                    if (latestAnswer.counterOf) void askGuide(question, latestAnswer.counterOf)
+                    else void sendQuestion(question, retryQuestion?.method, question === caseFile.focusQuestion)
+                  }}>重试上一问</button>
+                )}
+              </div>
+              {alternateOpen && <form className="court-alternate" onSubmit={(event) => {
+                event.preventDefault()
+                if (alternate.trim()) runCounter(alternate.trim())
+              }}>
+                <label htmlFor="court-alternate">如果只改变一个条件</label>
+                <input id="court-alternate" value={alternate} onChange={(event) => setAlternate(event.target.value)}
+                  maxLength={160} placeholder="例如：我只能投入两个周末" />
+                <button type="submit" disabled={!alternate.trim() || isTyping || isGenerating}>比较判断</button>
+              </form>}
               <div className="question-input">
                 <textarea
+                  ref={questionInput}
                   rows={1}
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) {
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                       event.preventDefault()
                       void sendQuestion(input, strategy)
                     }
                   }}
-                  placeholder="也可以换成你自己的具体问题……提问不设上限"
+                  placeholder="哪一点还没说清楚？"
                   disabled={isTyping || isGenerating || isSearchingWitnesses}
                   aria-label="向证人提问"
                 />
                 <div className="question-input-actions">
-                  <button className="witness-answer-button" type="button" onClick={() => void sendQuestion(input, strategy)} disabled={!input.trim() || isTyping || isGenerating || isSearchingWitnesses}>问证人</button>
-                  <button className="guide-answer-button" type="button" onClick={() => void askGuide(input)} disabled={!input.trim() || isTyping || isGenerating || isSearchingWitnesses}>问看山</button>
+                  <button className="witness-answer-button" type="button" onClick={() => void sendQuestion(input, strategy)} disabled={!input.trim() || isTyping || isGenerating || isSearchingWitnesses}>查证</button>
                 </div>
               </div>
-              <p className="answer-channel-note">每轮证人回答后都会自动生成合议；“问看山”可直接追问证词之外的判断。</p>
               {isTyping && <button className="cancel-request workbench-cancel" type="button" onClick={cancelCurrentRequest}>取消本轮生成</button>}
               <div className="hearing-verdict">
                 <button className="verdict-cta" type="button" disabled={!asked || isGenerating || isTyping} onClick={() => void handleVerdict()}>
                   {isGenerating ? "刘看山正在合议……" : `生成 7 天实验卡（已问 ${asked} 问）→`}
                 </button>
-                <p className="notes-footnote">建议先完成核心三问；之后可继续追问，也可以随时生成实验卡。</p>
               </div>
             </div>
           </section>
 
         </div>
-
-        {/* 刘看山悬浮窗：点击展开看山笔记 */}
-        <button
-          ref={notesFabRef}
-          className={`notes-fab ${notesOpen ? "open" : ""}`}
-          type="button"
-          onClick={toggleNotes}
-          aria-label={notesOpen ? "收起看山笔记" : "展开看山笔记"}
-          aria-expanded={notesOpen}
-          aria-controls="notes-float-panel"
-        >
-          <span className="notes-fab-mascot"><LiuKanshan pose={notesOpen ? "verdict" : "guide"} /></span>
-          <span className="notes-fab-label">看山笔记</span>
-          <b className="notes-fab-count">{insights.length}</b>
-        </button>
 
         {notesOpen && (
           <aside
