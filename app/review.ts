@@ -25,6 +25,8 @@ export type ReviewRecord = {
   id: string
   decision: string
   verdict: string
+  caseCreatedAt?: string
+  caseId?: string
   createdAt: string
   reviewAt: string
   status: "pending" | "done"
@@ -53,27 +55,31 @@ export function readReviews(): ReviewRecord[] {
 }
 
 function writeReviews(reviews: ReviewRecord[]) {
-  if (!isBrowser()) return
+  if (!isBrowser()) return false
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(reviews))
+    return true
   } catch {
-    // storage unavailable — ignore, feature degrades silently
+    return false
   }
 }
 
-export function addReview(input: { decision: string; verdict: string; snapshot?: VerdictSnapshot }): ReviewRecord {
+export function addReview(input: { decision: string; verdict: string; caseCreatedAt?: string; caseId?: string; snapshot?: VerdictSnapshot }): ReviewRecord | null {
+  const existing = getReviewFor(input.decision, input.verdict, input.caseCreatedAt, input.caseId)
+  if (existing) return existing
   const now = Date.now()
   const record: ReviewRecord = {
     id: `${now}`,
     decision: input.decision,
     verdict: input.verdict,
+    caseCreatedAt: input.caseCreatedAt,
+    caseId: input.caseId,
     snapshot: input.snapshot,
     createdAt: new Date(now).toISOString(),
     reviewAt: new Date(now + 14 * DAY).toISOString(),
     status: "pending",
   }
-  writeReviews([...readReviews(), record])
-  return record
+  return writeReviews([...readReviews(), record]) ? record : null
 }
 
 export function getReviewById(id: string): ReviewRecord | null {
@@ -84,8 +90,10 @@ export function hasReviewFor(verdict: string): boolean {
   return readReviews().some((item) => item.verdict === verdict && item.status === "pending")
 }
 
-export function getReviewFor(verdict: string): ReviewRecord | null {
-  return readReviews().find((item) => item.verdict === verdict && item.status === "pending") ?? null
+export function getReviewFor(decision: string, verdict: string, caseCreatedAt?: string, caseId?: string): ReviewRecord | null {
+  return readReviews().find((item) => item.status === "pending" && item.decision === decision && (
+    item.caseId ? item.caseId === caseId : item.caseCreatedAt ? item.caseCreatedAt === caseCreatedAt : item.verdict === verdict
+  )) ?? null
 }
 
 // 返回最早一条已到期、尚未完成的复盘；到期即可在首页提醒。

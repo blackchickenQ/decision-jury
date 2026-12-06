@@ -55,25 +55,65 @@ main > .site-header { background: var(--navy); }
 .jury-intro > svg.intro-gavel { background: none; overflow: visible; }
 .entry-header .brand small { color: var(--edition-muted); opacity: 1; letter-spacing: .08em; font-size: 11px; }
 .entry-nav, .edition-header-actions { display: flex; align-items: center; gap: 14px; }
-.entry-nav > a, .decision-entry .entry-nav .guide-trigger { padding-block: 10px; color: var(--edition-blue); font-size: 13px; white-space: nowrap; }
-.entry-nav > a:hover, .decision-entry .entry-nav .guide-trigger:hover { text-decoration: underline; }
-.decision-entry .entry-nav .guide-trigger { position: static; padding-inline: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; transform: none; }
-.decision-entry .guide-trigger span { display: none; }
+.entry-nav > a, .decision-entry .entry-nav .guide-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 42px; padding: 0 12px; border: 1px solid #b6a38e; border-radius: 8px;
+  background: #fffaf0; color: #683d2e; font-size: 13px; font-weight: 700; white-space: nowrap;
+  transition: background-color .18s, border-color .18s;
+}
+.entry-nav > a {
+  padding-inline: 16px; background: var(--edition-blue); border-color: var(--edition-blue);
+  color: white; font-weight: 800;
+}
+.entry-nav > a:hover { background: #103962; border-color: #103962; }
+.decision-entry .entry-nav .guide-trigger {
+  position: static; box-shadow: none; transform: none;
+}
+.decision-entry .entry-nav .guide-trigger:hover { background: #f2e5d3; border-color: #91694e; }
+.decision-entry .entry-nav .guide-trigger span { flex: none; border-color: currentColor; }
+.guide-step-region { overflow: clip; }
+.guide-step { --guide-offset: 18px; animation: guide-step-in .25s cubic-bezier(.2,.75,.3,1) both; }
+.guide-step[data-direction="back"] { --guide-offset: -18px; }
+@keyframes guide-step-in {
+  from { opacity: 0; transform: translateX(var(--guide-offset)); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.guide-actions { flex-wrap: wrap; }
+.guide-actions .guide-next { min-width: max-content; }
+.guide-actions .guide-close-action { background: #faf5ec; color: #683d2e; }
+@media (max-width: 420px) {
+  .decision-entry .entry-nav { gap: 6px; }
+  .entry-nav > a, .decision-entry .entry-nav .guide-trigger { padding-inline: 8px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-step { animation: none; }
+}
 
 .entry-stage {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, .9fr);
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
   align-items: center;
   flex: 1;
-  gap: clamp(30px, 7vw, 100px);
-  padding-block: clamp(35px, 7vh, 92px);
+  gap: clamp(30px, 6vw, 82px);
+  padding-block: clamp(32px, 6vh, 84px);
 }
 
+.entry-desk-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+  color: #863e37;
+  font-size: 13px;
+  font-weight: 750;
+}
+.entry-desk-label::before { content: ""; width: 20px; border-top: 1px solid currentColor; }
 .entry-main h1 {
   margin: 0;
-  font: 700 clamp(40px, 6.1vw, 82px)/1.18 var(--edition-serif);
-  letter-spacing: -.055em;
+  font: 700 clamp(39px, 5.05vw, 74px)/1.17 var(--edition-serif);
+  letter-spacing: -.04em;
 }
+.entry-main h1 em { color: var(--edition-blue); font-style: normal; }
 
 .entry-lead { max-width: 30em; margin: 19px 0 25px; color: var(--edition-muted); font-size: 16px; line-height: 1.7; }
 .entry-form { display: grid; gap: 10px; }
@@ -94,6 +134,10 @@ main > .site-header { background: var(--navy); }
 .entry-form summary, .edition-extra summary, .edition-sources summary { width: fit-content; cursor: pointer; }
 .entry-form summary { color: var(--edition-muted); font-size: 13px; padding-block: 5px; }
 .entry-form [role="alert"] { color: #95383b; font-size: 13px; }
+.entry-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.entry-demo-button { min-height: 46px; padding: 8px 12px; border: 1px solid #bbab94; border-radius: 9px; background: #faf5e9; color: #643e32; font-size: 14px; font-weight: 700; transition: background-color .16s, transform .16s; }
+.entry-demo-button:hover:not(:disabled) { background: #eee1ca; }
+.entry-demo-button:active:not(:disabled) { transform: translateY(1px); }
 
 .entry-submit, .edition-retry button {
   display: flex;
@@ -111,27 +155,102 @@ main > .site-header { background: var(--navy); }
 }
 .entry-submit:hover:not(:disabled), .edition-retry button:hover { background: #103962; }
 .entry-submit:active:not(:disabled) { transform: translateY(1px); }
-.entry-submit:disabled, .entry-example button:disabled { cursor: wait; opacity: .7; }
+.entry-submit:disabled, .entry-demo-button:disabled { cursor: wait; opacity: .7; }
 .decision-entry :focus-visible, .decision-hearing :focus-visible { outline: 2px solid var(--edition-blue); outline-offset: 3px; }
 
+.entry-court-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 23px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edition-line);
+  list-style: none;
+}
+.entry-court-steps li { display: grid; align-content: start; gap: 2px; min-width: 0; }
+.entry-court-steps li + li { padding-left: 10px; border-left: 1px solid var(--edition-line); }
+.entry-court-steps strong { color: var(--edition-blue); font: 700 17px/1.35 var(--edition-serif); }
+.entry-court-steps span { color: var(--edition-muted); font-size: 12px; line-height: 1.5; }
+
 .entry-example {
-  position: relative;
-  padding: clamp(20px, 3.5vw, 40px);
-  border: 1px solid var(--edition-line);
-  border-top: 3px solid #9c4942;
+  border: 1px solid #d3c5b2;
+  border-top: 3px solid #a06551;
   border-radius: 13px;
   background: var(--edition-card);
-  box-shadow: 0 12px 24px #18252c0c;
+  box-shadow: 4px 5px 0 #e8e0d1, 5px 6px 0 #d6c9b5;
 }
+.entry-court-preview {
+  padding: 0 clamp(14px, 2.15vw, 24px) 14px;
+  border-bottom: 1px solid #dacfbd;
+  border-radius: 10px 10px 0 0;
+  background: #f3ecdf;
+}
+.entry-witness-label {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-bottom: 7px;
+  color: #70453a;
+  font-size: 13px;
+  font-weight: 750;
+}
+.entry-witness-label span { color: var(--edition-muted); font-size: 12px; font-weight: 500; }
+.entry-witness-seats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.entry-witness-seats li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 5px 3px;
+  border: 1px solid #ddd0bd;
+  border-radius: 8px;
+  background: var(--edition-card);
+  color: var(--edition-ink);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.4;
+  text-align: center;
+  animation: court-witness-enter .32s ease-out both;
+}
+.entry-witness-seats li:nth-child(2) { animation-delay: 55ms; }
+.entry-witness-seats li:nth-child(3) { animation-delay: 110ms; }
+.entry-witness-seats .witness-avatar { display: block; width: 28px; height: 28px; border-radius: 7px; box-shadow: none; }
+.entry-example-file { padding: 15px clamp(14px, 2.15vw, 24px) 13px; }
 .entry-example-label { font-size: 12px; color: #863e37; font-weight: 700; }
-.entry-example h2 { margin: 12px 0 21px; font: 700 clamp(21px, 2.35vw, 31px)/1.45 var(--edition-serif); }
-.entry-example dl > div { border-top: 1px solid var(--edition-line); padding-block: 13px; }
-.entry-example dt { color: var(--edition-muted); font-size: 12px; font-weight: 700; }
+.entry-example h2 { margin: 4px 0 11px; font: 700 clamp(21px, 2.15vw, 29px)/1.4 var(--edition-serif); }
+.entry-example dl > div { border-top: 1px dashed var(--edition-line); padding-block: 7px; }
+.entry-example dt { color: #7c4536; font-size: 12px; font-weight: 700; }
 .entry-example dd { margin: 5px 0 0; font-size: 14px; line-height: 1.65; }
-.entry-example button { margin-top: 6px; min-height: 42px; color: var(--edition-blue); font-size: 14px; font-weight: 700; }
-.entry-example button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
 .entry-footer { min-height: 66px; border-top: 1px solid var(--edition-line); color: var(--edition-muted); font-size: 12px; }
 
+.jury-preparation .jury-layout.prep-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.jury-preparation .case-strip > div { min-width: 0; }
+.jury-preparation .case-strip :is(strong, p) { white-space: normal; overflow-wrap: anywhere; }
+.jury-preparation .prep-witness-list { grid-template-columns: minmax(0, 1fr); }
+.jury-preparation .prep-stage { min-height: 0; padding: 21px clamp(15px, 3vw, 26px); background: #f8f4eb; }
+.jury-preparation .prep-mascot { width: 84px; height: 84px; margin: 0; }
+.jury-preparation .prep-mascot .liu-kanshan { width: 84px; height: 84px; }
+.jury-preparation .prep-stage h2 { margin: 6px 0; }
+.jury-preparation .prep-lead { color: #46535c; font-size: 14px; line-height: 1.6; }
+.jury-preparation .start-questioning { max-width: 100%; min-width: 0; margin-top: 14px; padding: 12px 16px; gap: 12px; font-size: 16px; }
+.jury-preparation .prep-witness-top strong, .jury-preparation .prep-witness-body h3 { font-size: 14px; }
+.jury-preparation .prep-witness-body p { font-size: 13px; }
+.jury-preparation .prep-witness-body :is(a, small) { font-size: 12px; }
+@media (min-width: 900px) {
+  .jury-preparation .jury-layout.prep-layout { grid-template-columns: minmax(0, 1.35fr) minmax(260px, .65fr); }
+  .jury-preparation .prep-witness-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.decision-hearing {
+  --hearing-edge: max(16px, calc((100% - 1620px) / 2));
+  --hearing-rail: 0px;
+  --hearing-gap: 0px;
+  --hearing-dock-height: 115px;
+  --hearing-viewport-inset: 0px;
+  --hearing-dock-offset: max(7px, env(safe-area-inset-bottom), var(--hearing-viewport-inset));
+}
 .decision-hearing .jury-header { width: 100%; margin: 0; justify-content: space-between; }
 .decision-hearing .hearing-status { flex: 0 1 auto; }
 .decision-hearing .edition-header-actions { flex: none; margin-left: auto; gap: 9px; }
@@ -149,53 +268,93 @@ main > .site-header { background: var(--navy); }
 .decision-hearing .notes-float-panel {
   top: 64px;
   bottom: auto;
-  right: max(16px, calc((100vw - 1080px) / 2));
+  right: max(16px, calc((100vw - 1620px) / 2));
   width: min(380px, calc(100vw - 32px));
   transform-origin: top right;
 }
-.decision-hearing .case-strip,
-.decision-hearing .focus-panel,
+.decision-hearing .notice-bar,
+.decision-hearing .error-bar,
 .decision-hearing .jury-layout.hearing-layout {
   width: calc(100% - 32px);
-  max-width: 1080px;
+  max-width: 1620px;
   margin-inline: auto;
 }
-.decision-hearing .case-strip strong { white-space: normal; overflow-wrap: anywhere; font-size: 17px; }
-.decision-hearing .focus-panel { background: var(--edition-card); box-shadow: none; }
-.decision-hearing .jury-layout.hearing-layout { grid-template-columns: minmax(0, 1fr); align-items: start; margin-bottom: 24px; }
-.decision-hearing .hearing-panel { grid-column: 1; min-width: 0; background: var(--edition-card); box-shadow: 0 8px 28px #18252c0b; }
+.decision-hearing .jury-header { margin-bottom: 12px; }
+.decision-hearing .jury-layout.hearing-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: start; margin-bottom: 24px; }
+.hearing-main-column { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-bottom: calc(var(--hearing-dock-height) + var(--hearing-dock-offset)); }
+.decision-hearing .hearing-panel { order: 0; grid-column: 1; min-width: 0; overflow: hidden; border: 1px solid #d8d1c5; border-radius: 14px; background: var(--edition-card); box-shadow: 0 6px 16px #18252c07; }
 .decision-hearing .hearing-panel::before { display: none; }
-.decision-hearing .hearing-panel-head { min-height: 56px; border-bottom: 1px solid var(--edition-line); }
+.decision-hearing .hearing-panel-head { min-height: 46px; align-items: center; padding-block: 4px; border-bottom: 1px solid var(--edition-line); }
 .decision-hearing .hearing-panel-head h2 { margin: 0; }
-.decision-hearing .hearing-panel-head button { font-size: 12px; color: var(--edition-blue); }
-.decision-hearing .hearing-witness-rail { display: none; padding: 0; }
+.hearing-jump { flex: none; padding: 7px 8px; color: var(--edition-blue); font-size: 13px; font-weight: 650; text-underline-offset: 3px; }
+.hearing-jump:hover { text-decoration: underline; }
+.decision-hearing .hearing-witness-rail { display: grid; gap: 8px; min-width: 0; padding: 0; }
+.hearing-case-context { min-width: 0; padding: 10px 12px; border: 1px solid var(--edition-line); border-top: 2px solid #a06551; border-radius: 10px; background: var(--edition-card); overflow-wrap: anywhere; }
+.hearing-case-context h2 { color: #784b3b; font-size: 12px; font-weight: 700; }
+.hearing-case-decision { margin-top: 3px; font: 700 17px/1.5 var(--edition-serif); }
+.hearing-case-focus { margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--edition-line); font-size: 13px; line-height: 1.55; }
+.hearing-case-focus strong { display: block; margin-bottom: 2px; color: var(--edition-muted); font-size: 11px; }
+.hearing-case-details { margin-top: 7px; color: var(--edition-muted); font-size: 12px; }
+.hearing-case-details > summary { width: fit-content; padding-block: 4px; color: var(--edition-blue); cursor: pointer; }
+.hearing-case-details dl { display: grid; gap: 6px; margin-top: 5px; line-height: 1.55; }
+.hearing-case-details dt { color: var(--edition-muted); font-size: 11px; }
+.hearing-case-details dd { color: var(--edition-ink); }
+.hearing-witness-directory { border: 1px solid var(--edition-line); border-radius: 10px; background: var(--edition-card); }
+.hearing-witness-directory > summary { padding: 9px 12px; cursor: pointer; font-size: 13px; color: var(--edition-blue); }
+.hearing-witness-directory > summary span { margin-left: 8px; color: var(--edition-muted); font-size: 12px; }
+.decision-hearing .hearing-witness-list { display: grid; gap: 2px; padding: 0 7px 7px; }
+.hearing-reference { min-width: 0; border-radius: 7px; background: #f7f4ed; }
+.decision-hearing .hearing-witness-slip { display: flex; align-items: center; gap: 8px; padding: 6px; transform: none; border: 0; border-radius: 7px; background: #f7f4ed; box-shadow: none; }
+.hearing-reference > summary { cursor: pointer; }
+.hearing-reference > summary::-webkit-details-marker { display: none; }
+.hearing-reference > summary::after { content: "›"; margin-left: auto; color: var(--edition-blue); font-size: 16px; }
+.hearing-reference[open] > summary::after { transform: rotate(90deg); }
+.hearing-reference-body { padding: 3px 8px 8px; color: var(--edition-muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.hearing-reference-body p { margin-block: 4px; }
+.hearing-reference-body a { display: inline-flex; align-items: center; min-height: 29px; color: var(--edition-blue); text-decoration: underline; text-underline-offset: 3px; }
+.decision-hearing .hearing-witness-slip .witness-avatar { width: 30px; height: 30px; flex: none; border-radius: 7px; box-shadow: none; }
+.hearing-witness-slip .witness-avatar .wa-img { object-fit: contain; object-position: center; animation: none; }
+.decision-hearing .hearing-witness-slip .hearing-witness-copy { min-width: 0; }
+.decision-hearing .hearing-witness-slip strong { display: block; overflow: hidden; margin: 0; color: var(--edition-ink); font-family: inherit; font-size: 12px; font-weight: 650; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.hearing-witness-copy small { display: block; margin-top: 2px; color: var(--edition-muted); font: 11px/1.4 system-ui, sans-serif; }
 .decision-hearing .chat-stream {
   flex: none;
   height: auto;
-  min-height: 0;
-  max-height: min(47vh, 450px);
-  overscroll-behavior: contain;
+  min-height: 112px;
+  max-height: none;
+  overflow: visible;
   background: #f8f7f2;
 }
+.decision-hearing [data-message-index] { scroll-margin-top: 75px; }
 .decision-hearing .message-bubble, .edition-answer { overflow-wrap: anywhere; }
 .decision-hearing .message-bubble a { font-size: 12px; }
-.decision-hearing .question-input textarea { min-width: 0; font-size: 16px; }
-.decision-hearing .question-input textarea:focus-visible { outline-offset: -2px; }
-.decision-hearing .question-input-actions .witness-answer-button { background: var(--edition-blue); min-height: 44px; }
-.decision-hearing .question-input-actions .witness-answer-button:disabled { background: #d6dbde; color: #45545b; }
-.decision-hearing .round-task-card { background: #efeee6; border: 1px solid var(--edition-line); }
-.decision-hearing .round-task-card > div > p { font-size: 13px; color: var(--edition-muted); }
+.testimony-group { margin-block: 7px; border: 1px solid #d7d0c2; border-radius: 8px; background: #faf8f1; }
+.testimony-group > summary { padding: 8px 12px; color: var(--edition-blue); font-size: 13px; cursor: pointer; }
+.testimony-group-body { display: grid; gap: 7px; padding: 0 9px 9px; }
+.testimony-group-body > .message-row { margin: 0; }
 .edition-answer {
-  margin: 16px;
-  padding: clamp(15px, 3vw, 25px);
+  margin: 8px 0 2px;
+  padding: clamp(12px, 2.1vw, 20px);
   border: 1px solid var(--edition-line);
   border-left: 3px solid var(--edition-blue);
   border-radius: 12px;
   background: var(--edition-card);
 }
-.edition-answer-label { color: var(--edition-blue); font-size: 12px; font-weight: 700; }
-.edition-answer h3 { margin: 5px 0 10px; font: 700 clamp(18px, 2.4vw, 25px)/1.45 var(--edition-serif); }
-.edition-answer-text { white-space: pre-wrap; font-size: 15px; line-height: 1.75; }
+.edition-answer-label { margin: 0; color: var(--edition-blue); font: 700 16px/1.35 var(--edition-serif); }
+.court-ruling-cap p { margin: 2px 0 0; color: var(--edition-muted); font-size: 11px; }
+.edition-answer-question { margin: 0 0 7px; color: var(--edition-muted); font-size: 13px; line-height: 1.5; }
+.edition-answer-lead { max-width: 104ch; color: var(--edition-ink); font: 700 clamp(16px, 1.65vw, 21px)/1.55 var(--edition-serif); white-space: pre-wrap; }
+.edition-answer-text { max-width: 104ch; white-space: pre-wrap; font-size: 15px; line-height: 1.7; }
+.hearing-answer-brief { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.hearing-answer-brief:not(:empty) { margin-top: 12px; }
+.hearing-answer-brief > :only-child { grid-column: 1 / -1; }
+.hearing-evidence-preview { padding: 8px 11px; border: 1px solid #c3d1d7; border-radius: 7px; background: #f0f5f6; }
+.hearing-evidence-preview h4, .hearing-answer-brief h4 { color: var(--edition-blue); font-size: 13px; font-weight: 750; }
+.hearing-evidence-preview blockquote { margin: 4px 0 2px; color: var(--edition-ink); font-size: 14px; line-height: 1.6; }
+.hearing-evidence-preview a { display: inline-flex; align-items: center; min-height: 30px; color: var(--edition-blue); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.hearing-evidence-preview p, .hearing-evidence-missing { color: var(--edition-muted); font-size: 13px; line-height: 1.55; }
+.hearing-answer-explanation { margin-top: 10px; }
+.hearing-answer-explanation[open] p { margin-top: 6px; }
 .edition-condition { margin-top: 14px; padding: 11px 13px; border-radius: 8px; background: #f4efe5; font-size: 14px; line-height: 1.65; }
 .edition-condition strong { color: #763b34; }
 .edition-condition p { margin-top: 4px; white-space: pre-wrap; }
@@ -212,80 +371,178 @@ main > .site-header { background: var(--navy); }
 .edition-retry h1 { font: 700 25px/1.4 var(--edition-serif); }
 .edition-retry p { margin: 10px 0; }
 .decision-verdict { padding-inline: clamp(12px, 4vw, 44px); }
+.decision-verdict :is(.verdict-header, .verdict-document, .verdict-review-cta, .verdict-actions) { width: 100%; max-width: 1120px; margin-inline: auto; }
 .decision-verdict .verdict-header { width: 100%; height: auto; min-height: 66px; margin-inline: auto; padding: 10px 0; flex-wrap: wrap; }
 .decision-verdict .verdict-header > div { flex-wrap: wrap; }
-.decision-verdict .verdict-document { border-color: var(--edition-line); background: var(--edition-card); box-shadow: 0 8px 30px #18252c0b; }
-.decision-verdict .verdict-heading, .decision-verdict .verdict-case { min-width: 0; overflow-wrap: anywhere; }
-.decision-verdict .verdict-focus { background: #edf0ee; color: var(--edition-ink); border-left: 3px solid var(--edition-blue); }
-.decision-verdict .verdict-focus > span { color: var(--edition-blue); }
+.decision-verdict .verdict-document { border-color: var(--edition-line); border-radius: 16px; background: var(--edition-card); box-shadow: 0 8px 30px #18252c0b; overflow-wrap: anywhere; }
+.decision-verdict .verdict-heading { min-width: 0; }
 .decision-verdict .verdict-document > * { animation: none; }
 
-.decision-hearing .case-strip { padding: 13px 18px; gap: 12px 24px; box-shadow: none; }
-.decision-hearing .case-strip > div > span { font-size: 11px; color: var(--edition-muted); }
 .decision-hearing .hearing-panel-head { background: #f8f5ed; padding-inline: clamp(14px, 3vw, 22px); }
-.decision-hearing .chat-stream { padding-inline: clamp(12px, 3vw, 24px); }
-.decision-hearing .message-bubble { font-size: 14px; line-height: 1.7; }
+.decision-hearing .chat-stream { padding: 10px clamp(11px, 2vw, 20px); }
+.decision-hearing .message-row { margin-bottom: 9px; }
+.decision-hearing .message-bubble { padding: 8px 11px; font-size: 14px; line-height: 1.65; }
 .decision-hearing .message-who { font-size: 11px; color: var(--edition-muted); }
 .decision-hearing .message-row.user .message-who { color: inherit; }
-.decision-hearing .court-ruling { border-left-width: 4px; box-shadow: 0 4px 12px #2635390a; }
-.decision-hearing .court-ruling-cap { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--edition-line); }
-.decision-hearing .question-workbench { padding: 14px clamp(12px, 3vw, 24px); background: var(--edition-card); }
-.decision-hearing .question-input { margin-top: 0; padding: 5px; border-color: #aeb8bc; border-radius: 12px; box-shadow: none; }
-.decision-hearing .question-input:focus-within { border-color: var(--edition-blue); box-shadow: 0 0 0 2px #164d841c; }
-.decision-hearing .court-tools { margin-bottom: 9px; }
-.decision-hearing .hearing-verdict { padding-top: 12px; }
-.decision-hearing .verdict-cta { font-size: 13px; border-radius: 9px; }
+.decision-hearing .court-ruling-cap { padding-bottom: 7px; margin-bottom: 8px; border-bottom: 1px solid var(--edition-line); }
+.decision-hearing .hearing-answer-coverage { margin-left: auto; padding: 3px 8px; border-radius: 6px; background: #f2eee5; color: #485665; line-height: 1.5; }
+.decision-hearing .court-ruling-cap { flex-wrap: wrap; }
+.decision-hearing .hearing-dock {
+  position: fixed;
+  z-index: 35;
+  bottom: var(--hearing-dock-offset);
+  right: var(--hearing-edge);
+  left: calc(var(--hearing-edge) + var(--hearing-rail) + var(--hearing-gap));
+  padding: 5px clamp(6px, 1.1vw, 12px) 6px;
+  border: 1px solid #8e9ea9;
+  border-radius: 13px;
+  background: var(--edition-card);
+  box-shadow: 0 3px 18px #18252c20;
+}
+.hearing-dock-heading, .hearing-dock-footer, .hearing-dock-heading-actions { display: flex; align-items: center; gap: 5px 9px; }
+.hearing-dock-heading, .hearing-dock-footer { justify-content: space-between; }
+.hearing-dock h2 { font: 700 15px/1.3 var(--edition-serif); white-space: nowrap; }
+.hearing-dock-status { min-width: 0; margin-right: auto; overflow: hidden; color: var(--edition-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.decision-hearing .question-input { display: flex; align-items: center; gap: 5px; margin: 2px 0 3px; padding: 2px; border-color: #768997; border-radius: 8px; background: #fff; box-shadow: none; }
+.decision-hearing .question-input:focus-within { border-color: var(--edition-blue); box-shadow: 0 0 0 2px #164d8426; }
+.decision-hearing .question-input textarea { min-width: 0; min-height: 40px; max-height: 82px; padding: 6px 7px; font-size: 16px; field-sizing: content; }
+.decision-hearing .question-input textarea::placeholder { color: #69747b; }
+.decision-hearing .question-input textarea:focus-visible { outline-offset: -2px; }
+.decision-hearing .question-input-actions { width: auto; }
+.decision-hearing .question-input-actions .witness-answer-button { min-width: 60px; min-height: 40px; padding-inline: 7px; border-radius: 6px; background: var(--edition-blue); font-size: 13px; white-space: nowrap; }
+.decision-hearing .question-input-actions .witness-answer-button:disabled { background: #dce3e8; color: #41525d; }
+.hearing-dock :is(summary, .hearing-dock-link, .hearing-experiment-link, .workbench-cancel) { width: fit-content; min-height: 28px; margin: 0; padding: 4px 0; color: var(--edition-blue); font-size: 12px; font-weight: 650; white-space: nowrap; cursor: pointer; }
+.hearing-dock :is(button, summary):hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.hearing-dock :is(.hearing-experiment-link, .hearing-dock-link):disabled { color: #697379; cursor: default; }
+.hearing-dock .court-tools { display: flex; align-items: center; gap: 4px; margin: 0; }
+.hearing-tools-label { margin-right: 3px; color: var(--edition-muted); font-size: 12px; }
+.hearing-dock .court-tools button { min-height: 28px; padding: 2px 6px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
+.hearing-dock .court-tools button:disabled { color: #6d706b; background: #f5f2e9; opacity: 1; }
+.hearing-evidence-tools { flex: none; }
+.hearing-dock-popup {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: min(410px, 100%);
+  max-height: max(90px, calc(100dvh - var(--hearing-dock-height) - var(--hearing-dock-offset) - 82px));
+  padding: 10px 12px;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid #aeb6b8;
+  border-radius: 9px;
+  background: var(--edition-card);
+  box-shadow: 0 6px 20px #18252c1c;
+}
+.hearing-alternate-popup { right: auto; left: 0; }
+.question-suggestion-body p { color: var(--edition-muted); font-size: 13px; }
+.question-suggestion-body button { min-height: 36px; color: var(--edition-blue); font-size: 13px; font-weight: 700; }
+.hearing-evidence-popup .hearing-witness-refine { margin: 8px 0 0; }
+.hearing-evidence-popup .court-actions small { color: var(--edition-muted); }
 
 .decision-verdict .verdict-header { gap: 8px 16px; border-color: var(--edition-line); }
 .decision-verdict .verdict-header button {
   min-height: 34px; border-color: var(--edition-line); border-radius: 8px;
   background: var(--edition-card); color: var(--edition-blue); font-size: 12px;
 }
-.decision-verdict .verdict-document { padding: clamp(19px, 4.5vw, 48px); }
+.decision-verdict .verdict-document { padding: clamp(15px, 3vw, 33px); }
 .decision-verdict .verdict-topline {
   flex-wrap: wrap; gap: 6px 12px; padding-bottom: 10px; border-bottom: 1px solid var(--edition-line);
   color: var(--edition-muted); font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.5; letter-spacing: .035em;
 }
-.decision-verdict .verdict-hero { column-gap: clamp(12px, 4vw, 42px); padding-inline: 0; }
-.decision-verdict .verdict-heading h1 { font-size: clamp(25px, 3.9vw, 43px); line-height: 1.25; }
-.decision-verdict .verdict-heading p { font-size: 15px; line-height: 1.73; color: var(--edition-muted); }
-.decision-verdict .verdict-focus { border-radius: 10px; }
-.decision-verdict .experiment-card { border-color: var(--edition-line); border-radius: 12px; background: #faf8f1; }
-.decision-verdict .experiment-card-head { align-items: center; flex-wrap: wrap; gap: 5px 14px; border-bottom-color: var(--edition-line); }
-.decision-verdict .experiment-card-head h2 { margin: 0; }
-.edition-experiment-sources { color: var(--edition-muted); font-size: 12px; }
-.decision-verdict .experiment-primary { color: var(--edition-ink); font-size: clamp(17px, 2.4vw, 22px); }
+.decision-verdict .verdict-topline > span:first-child { color: #863e37; font-weight: 750; }
+.decision-verdict .verdict-hero { gap: 13px; padding: 15px 0 16px; border: 0; }
+.decision-verdict .verdict-heading h1 { margin: 7px 0; font-size: clamp(24px, 3.15vw, 40px); line-height: 1.3; }
+.decision-verdict .verdict-heading p { font-size: 15px; line-height: 1.65; color: var(--edition-muted); }
+.decision-verdict .verdict-heading .verdict-original-question { font-size: 13px; }
+.verdict-original-question strong { padding-right: 4px; color: var(--edition-blue); }
+.decision-verdict .verdict-mascot .liu-kanshan { width: 65px; height: 67px; }
+.decision-verdict .verdict-warning { margin: 0 0 11px; border-radius: 7px; font-size: 13px; line-height: 1.55; }
+.decision-verdict .experiment-card { margin-top: 0; border: 1px solid #a9becb; border-radius: 12px; background: #f4f7f7; }
+.decision-verdict .experiment-card::after { content: none; }
+.decision-verdict .experiment-card-head { padding: 12px clamp(12px, 2vw, 18px) 0; border: 0; }
+.decision-verdict .experiment-card-head h2 { margin: 0; color: var(--edition-blue); font-size: clamp(19px, 2.4vw, 25px); }
+.experiment-focus { margin: 5px clamp(12px, 2vw, 18px) 0; color: var(--edition-muted); font-size: 13px; line-height: 1.55; }
+.experiment-focus strong { padding-right: 4px; color: var(--edition-blue); }
+.decision-verdict .experiment-primary { padding: 7px clamp(12px, 2vw, 18px) 12px; color: var(--edition-ink); font: 600 clamp(16px, 1.85vw, 20px)/1.55 var(--edition-serif); }
+.verdict-first-step { margin: 0 clamp(12px, 2vw, 18px) 11px; padding: 8px 10px; border-left: 2px solid var(--edition-blue); background: #e7f0f4; color: var(--edition-ink); }
+.verdict-first-step h3 { color: var(--edition-blue); font-size: 13px; font-weight: 750; }
+.verdict-first-step p { margin-top: 3px; font-size: 14px; line-height: 1.65; }
+.verdict-options { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 8px; }
+.verdict-options li { max-width: 100%; padding: 3px 8px; border: 1px solid var(--edition-line); border-radius: 6px; color: var(--edition-muted); font-size: 13px; }
+.verdict-options strong { color: var(--edition-blue); }
+.decision-verdict .experiment-thresholds > div { min-width: 0; padding: 10px clamp(12px, 2vw, 18px); }
 .decision-verdict .experiment-thresholds { border-top-color: var(--edition-line); }
 .decision-verdict .experiment-thresholds > div + div { border-color: var(--edition-line); }
 .decision-verdict .experiment-thresholds > .pass { background: #eef3ec; border-end-start-radius: 11px; }
 .decision-verdict .experiment-thresholds > .stop { background: #f6ede8; border-end-end-radius: 11px; }
+.decision-verdict .branch-section { padding-top: 13px; }
+.decision-verdict .branch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 8px; }
+.decision-verdict .branch-grid article { padding: 9px 12px; border-radius: 8px; }
 .decision-verdict :is(.experiment-thresholds, .branch-grid) p { color: var(--edition-ink); font-size: 14px; line-height: 1.65; }
 .decision-verdict :is(.experiment-thresholds, .branch-grid) span { font-size: 12px; }
+.verdict-details { display: grid; gap: 6px; margin-top: 15px; }
+.verdict-details .verdict-deep-dive { margin: 0; border-color: var(--edition-line); border-radius: 9px; background: #faf8f1; }
+.verdict-details .verdict-deep-dive > summary { display: list-item; padding: 10px 12px; color: var(--edition-blue); font-size: 13px; line-height: 1.55; }
+.verdict-details summary > small { display: inline-block; margin-left: 7px; color: var(--edition-muted); font-size: 11px; font-weight: 500; }
+.verdict-details .verdict-deep-body { padding: 11px 12px; }
+.verdict-deep-body > :is(section, .experiment-steps, .comparison-table, .verdict-context) { margin: 0; padding-top: 0; }
+.verdict-deep-body > :is(section, .verdict-context) + :is(section, .verdict-context), .verdict-deep-body > .experiment-steps + section { margin-top: 13px; }
+.verdict-deep-body :is(p, blockquote, .condition-list label) { font-size: 13px; }
+.verdict-deep-body section > h3, .verdict-deep-body .conditions-heading h3 { color: var(--edition-ink); font-size: 15px; font-weight: 700; }
+.verdict-deep-body .verdict-diagnosis { border-top: 1px solid var(--edition-line); border-radius: 8px; overflow: hidden; }
+.verdict-deep-body :is(.diagnosis-main, .dissent-card) { padding: 11px; }
+.verdict-context { display: grid; gap: 8px; }
+.verdict-context dt { color: var(--edition-muted); font-size: 12px; }
+.verdict-context dd { font-size: 14px; }
+.decision-verdict .document-footer { gap: 8px 16px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--edition-line); font-size: 11px; color: var(--edition-muted); }
+.decision-verdict .verdict-review-cta { gap: 10px; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--edition-line); border-radius: 10px; background: #f1eee5; color: var(--edition-ink); box-shadow: none; }
+.decision-verdict .verdict-review-cta strong { margin: 0; font-size: 14px; }
+.decision-verdict .verdict-review-cta p { color: var(--edition-muted); }
+.decision-verdict .verdict-export-options { max-width: 1120px; margin: 8px auto 0; padding: 7px 12px; border: 1px solid var(--edition-line); border-radius: 8px; background: var(--edition-card); color: var(--edition-blue); font-size: 13px; }
+.verdict-export-options > summary { cursor: pointer; min-height: 28px; padding-block: 4px; }
+.verdict-export-options > div { display: flex; flex-wrap: wrap; gap: 5px 8px; padding: 6px 0; }
+.verdict-export-options button { min-height: 35px; padding: 4px 8px; border: 1px solid var(--edition-line); border-radius: 6px; font-size: 13px; }
 
 @media (min-width: 960px) {
-  .decision-hearing .jury-layout.hearing-layout { grid-template-columns: minmax(170px, 220px) minmax(0, 1fr); gap: 20px; }
-  .decision-hearing .hearing-panel { grid-column: 2; }
-  .decision-hearing .hearing-witness-rail { display: block; grid-column: 1; }
+  .decision-hearing { --hearing-rail: clamp(174px, 14vw, 218px); --hearing-gap: 16px; }
+  .decision-hearing .jury-layout.hearing-layout { grid-template-columns: var(--hearing-rail) minmax(0, 1fr); gap: var(--hearing-gap); }
+  .decision-hearing .hearing-witness-rail { position: sticky; top: 75px; max-height: calc(100dvh - 84px); overflow: auto; scrollbar-width: thin; }
+}
+
+@media (max-width: 760px) {
+  .entry-stage { grid-template-columns: minmax(0, 1fr); align-items: start; padding-block: 31px; }
+  .entry-main h1 { font-size: clamp(34px, 9.25vw, 56px); }
+  .entry-lead { margin: 14px 0 21px; }
+  .entry-form textarea, .entry-form input { font-size: 16px; }
 }
 
 @media (max-width: 700px) {
-  .entry-stage { grid-template-columns: minmax(0, 1fr); align-items: start; padding-block: 31px; }
-  .entry-main h1 { font-size: clamp(36px, 10vw, 55px); }
-  .entry-lead { margin: 14px 0 21px; }
-  .entry-form textarea, .entry-form input { font-size: 16px; }
   .decision-hearing .hearing-status { display: none; }
   .decision-hearing .jury-header { padding-inline: 12px; }
-  .decision-hearing .case-strip { padding: 12px; }
   .decision-hearing .chat-stream { padding: 10px; }
+  .decision-hearing .chat-stream :is(.chat-avatar, .guide-avatar) { width: 30px; height: 30px; margin-right: 6px; }
+  .hearing-tools-label, .hearing-dock-status { display: none; }
+  .decision-hearing .hearing-answer-coverage { margin-left: 0; }
+  .hearing-answer-brief { grid-template-columns: minmax(0, 1fr); }
   .decision-hearing .jury-header .brand { font-size: 11px; }
   .decision-verdict .verdict-document { padding-inline: 16px; }
+  .decision-verdict .branch-grid { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .decision-verdict .branch-grid p { margin-top: 3px; }
   .decision-verdict .experiment-thresholds > .pass { border-end-start-radius: 0; }
   .decision-verdict .experiment-thresholds > .stop { border-end-start-radius: 11px; }
+}
+
+@media (max-width: 380px) {
+  .hearing-dock-footer { gap: 3px; }
+  .hearing-dock .court-tools { flex-wrap: nowrap; gap: 3px; }
+  .hearing-dock .court-tools button { padding-inline: 4px; font-size: 11px; }
+  .hearing-dock .hearing-evidence-tools > summary { font-size: 11px; }
 }
 
 @media print {
   .decision-verdict { padding: 0; background: white; }
   .decision-verdict .verdict-document { box-shadow: none; border: 0; }
+  .decision-verdict .verdict-deep-dive::details-content { content-visibility: visible; }
 }
 
 /* Paper, ink and hand-drawn courtroom details. */
@@ -293,17 +550,17 @@ main > .site-header { background: var(--navy); }
   display: grid;
   place-items: end center;
   position: relative;
-  min-height: 121px;
-  margin: -8px -14px 14px;
+  min-height: 112px;
+  margin-bottom: 9px;
   color: #745a4b;
 }
-.entry-court-art > svg { width: 100%; max-height: 135px; }
-.entry-court-art .entry-host { position: absolute; bottom: 19px; width: 76px; height: 83px; }
-.entry-court-art > span:last-child {
-  position: absolute; bottom: 5px;
-  padding: 2px 9px; border: 1px solid #cbb9a7; border-radius: 3px;
-  background: var(--edition-card); color: #683f32; font-size: 11px; font-weight: 700;
-  transform: rotate(-2deg);
+.entry-court-art > svg { width: 100%; max-height: 114px; }
+.entry-court-art > div { position: absolute; bottom: 20px; }
+.entry-court-art .entry-host { width: 68px; height: 70px; }
+.entry-host-caption {
+  position: absolute; bottom: 3px;
+  padding: 2px 8px; border: 1px solid #cbb9a7; border-radius: 4px;
+  background: var(--edition-card); color: #683f32; font-size: 12px; font-weight: 750;
 }
 .court-host, .court-ruling-cap, .court-ruling-pending { display: flex; align-items: center; gap: 10px; }
 .court-host .court-host-portrait { width: 48px; height: 49px; flex: none; }
@@ -352,7 +609,7 @@ main > .site-header { background: var(--navy); }
   padding: 7px 14px; border: 3px double currentColor; border-radius: 5px;
   font: 700 24px var(--edition-serif); transform: rotate(-5deg);
 }
-.decision-hearing .case-strip { animation: court-answer-enter .34s ease-out both; }
+.hearing-case-context { animation: court-answer-enter .34s ease-out both; }
 .court-verdict-opening { animation: court-verdict-curtain .95s ease both; }
 .court-verdict-gavel { width: clamp(120px, 36vw, 220px); }
 .court-gavel-hammer { transform-box: fill-box; transform-origin: 84% 82%; animation: court-gavel .56s cubic-bezier(.22,.7,.4,1) both; }
@@ -363,27 +620,17 @@ main > .site-header { background: var(--navy); }
 @keyframes court-stamp { from { opacity: 0; transform: rotate(-11deg) scale(1.33); } to { opacity: 1; transform: rotate(-5deg) scale(1); } }
 @media (prefers-reduced-motion: reduce) {
   .court-page-turn, .court-verdict-opening { display: none; }
-  .court-arrivals li, .court-testimony-enter, .court-ruling, .court-alternate { animation: none; }
+  .entry-witness-seats li, .court-arrivals li, .court-testimony-enter, .court-ruling, .court-alternate { animation: none; }
 }
 
 /* The conversation reads like a marked-up case file. */
-.decision-entry .entry-main h1 { letter-spacing: -.04em; }
-.decision-entry .entry-example {
-  border: 1px solid #d3c5b2;
-  border-top: 3px double #a06551;
-  border-radius: 6px 13px 13px 6px;
-  box-shadow: 4px 5px 0 #e8e0d1, 5px 6px 0 #d6c9b5;
-}
-.decision-entry .entry-example dl > div { border-top-style: dashed; }
-.decision-entry .entry-example dt { color: #7c4536; }
-
 .decision-hearing .hearing-panel-head {
   border-bottom: 1px solid #d7cbb8;
   background: #f3edde;
 }
 .decision-hearing .court-host .court-host-portrait {
-  width: 59px;
-  height: 58px;
+  width: 39px;
+  height: 40px;
 }
 .decision-hearing .chat-stream {
   background-color: #f8f6ef;
@@ -430,22 +677,10 @@ main > .site-header { background: var(--navy); }
 }
 .decision-hearing .court-ruling-cap { border-bottom-style: dashed; }
 .decision-hearing .edition-answer-label { color: #723d30; }
-.decision-hearing .court-ruling h3 { color: #5b554e; font-size: clamp(14px, 1.7vw, 17px); }
 .decision-hearing .edition-condition {
   border-left: 2px solid #a06551;
   border-radius: 0 5px 5px 0;
   background: #f4e9d6;
 }
-.decision-hearing .round-task-card {
-  border: 0;
-  border-radius: 0;
-  border-top: 1px dashed #c9bda7;
-  background: transparent;
-  padding-inline: 0;
-}
-.decision-hearing .round-task-card > button {
-  border: 1px solid #cbbfae;
-  background: #fbf8ef;
-  color: #623c30;
-  font-size: 12px;
-}
+.decision-hearing .hearing-answer-brief .edition-condition { margin: 0; padding: 8px 11px; }
+.hearing-answer-brief .edition-condition h4 { color: #763b34; }

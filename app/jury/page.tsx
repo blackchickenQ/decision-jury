@@ -9,7 +9,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
 import WitnessAvatar from "../witness-avatars"
 import { motionDelay, motionScrollBehavior, prefersReducedMotion } from "../motion"
-import { clearJuryResults } from "../jury-state"
+import { juryCaseHref, juryCaseStorage, resolveJuryCaseId } from "../jury-state"
 
 type Mode = "single" | "compare" | "premortem"
 type CaseFile = {
@@ -111,9 +111,16 @@ function getHints(mode: Mode) {
 }
 
 function JuryPageContent() {
-  const router = useRouter()
   const searchParams = useSearchParams()
   const caseToken = searchParams.get("case") || ""
+  return <JuryCase key={caseToken} caseToken={caseToken} />
+}
+
+function JuryCase({ caseToken }: { caseToken: string }) {
+  const router = useRouter()
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [loadedCaseToken, setLoadedCaseToken] = useState<string | null>(null)
+  const storageReady = useRef(false)
   const chatEnd = useRef<HTMLDivElement>(null)
   const tempSequence = useRef(0)
   const [caseFile, setCaseFile] = useState<CaseFile>(EMPTY_CASE)
@@ -146,8 +153,10 @@ function JuryPageContent() {
 
   useEffect(() => {
     let cancelled = false
+    const controller = new AbortController()
     const initialize = window.setTimeout(() => {
     if (cancelled) return
+    setLoading(true)
     setWitnesses([])
     setMessages([])
     setInsights([])
@@ -155,14 +164,22 @@ function JuryPageContent() {
     setAsked(0)
     setError("")
     setWarning("")
+    const storage = juryCaseStorage(caseToken)
     let currentCase = EMPTY_CASE
     try {
-      const rawCase = localStorage.getItem("jury_case")
-      if (rawCase) currentCase = { ...EMPTY_CASE, ...JSON.parse(rawCase) }
-      else {
-        const decision = localStorage.getItem("jury_decision") || ""
-        currentCase = { ...EMPTY_CASE, decision, reason: localStorage.getItem("jury_reason") || "" }
+      const caseId = resolveJuryCaseId(caseToken)
+      if (!caseId) {
+        router.replace("/start")
+        return
       }
+      if (caseId !== caseToken) {
+        const params = new URLSearchParams(window.location.search)
+        params.set("case", caseId)
+        router.replace("/jury?" + params)
+        return
+      }
+      const rawCase = storage.getItem("jury_case")
+      if (rawCase) currentCase = { ...EMPTY_CASE, ...JSON.parse(rawCase) }
     } catch {
       router.replace("/start")
       return
@@ -175,45 +192,50 @@ function JuryPageContent() {
     setCaseFile(currentCase)
 
     try {
-      const cachedWitnesses = JSON.parse(localStorage.getItem("jury_witnesses") || "[]")
-      const cachedMessages = JSON.parse(localStorage.getItem("jury_messages") || "[]")
-      const cachedInsights = JSON.parse(localStorage.getItem("jury_insights") || "[]")
-      const cachedRound = JSON.parse(localStorage.getItem("jury_latest_round") || "null")
+      const cachedWitnesses = JSON.parse(storage.getItem("jury_witnesses") || "[]")
+      const cachedMessages = JSON.parse(storage.getItem("jury_messages") || "[]")
+      const cachedInsights = JSON.parse(storage.getItem("jury_insights") || "[]")
+      const cachedRound = JSON.parse(storage.getItem("jury_latest_round") || "null")
       if (cachedWitnesses.length && cachedMessages.length) {
         setWitnesses(cachedWitnesses)
         setMessages(cachedMessages)
         setInsights(cachedInsights)
         setLatestRound(cachedRound)
-        setAsked(Number(localStorage.getItem("jury_asked") || 0))
-        setWarning(localStorage.getItem("jury_warning") || "")
+        setAsked(Number(storage.getItem("jury_asked") || 0))
+        setWarning(storage.getItem("jury_warning") || "")
+        storageReady.current = true
+        setLoadedCaseToken(caseToken)
         setLoading(false)
         return
       }
     } catch {
-      localStorage.removeItem("jury_messages")
+      storage.removeItem("jury_messages")
     }
 
     const loadPreparation = async () => {
       const requestOptions = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
-          query: currentCase.focusQuestion
+          query: currentCase.focusQuestion && currentCase.focusQuestion !== currentCase.decision
             ? `${currentCase.decision.slice(0, 50)} ${currentCase.focusQuestion.slice(0, 50)}`.trim().slice(0, 100)
             : `${currentCase.decision} ${currentCase.reason}`.slice(0, 100),
           caseFile: currentCase,
         }),
       }
-      const [response, focusResponse] = await Promise.all([
+      const [response, focusData] = await Promise.all([
         fetch("/api/search", requestOptions),
-        fetch("/api/focus", requestOptions),
+        currentCase.focusQuestion
+          ? Promise.resolve({ focus: { coreUnknown: currentCase.focusQuestion, why: "核对哪些经历能回答你立案时的问题。", ignore: [] } })
+          : fetch("/api/focus", requestOptions).then((result) => result.json()).catch(() => ({})),
       ])
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "证人传唤失败")
       const fetchedWitnesses = Array.isArray(data.witnesses) ? data.witnesses : []
       if (!fetchedWitnesses.length) throw new Error("没有找到可审理的证词，请换一个更具体的决定")
-      const focusData = await focusResponse.json().catch(() => ({}))
-      if (focusData.focus) localStorage.setItem("jury_focus", JSON.stringify(focusData.focus))
+      if (cancelled) return
+      if (focusData.focus) storage.setItem("jury_focus", JSON.stringify(focusData.focus))
       setWitnesses(fetchedWitnesses)
       setWarning([data.warning, focusData.warning].filter(Boolean).join(" "))
       const opening = currentCase.mode === "compare"
@@ -224,28 +246,37 @@ function JuryPageContent() {
       setMessages([{ role: "guide", text: opening }])
     }
     void loadPreparation()
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "网络错误，请重试"))
-      .finally(() => setLoading(false))
+      .catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "网络错误，请重试") })
+      .finally(() => {
+        if (!cancelled) {
+          storageReady.current = true
+          setLoadedCaseToken(caseToken)
+          setLoading(false)
+        }
+      })
     }, 0)
     return () => {
       cancelled = true
+      storageReady.current = false
       window.clearTimeout(initialize)
+      controller.abort()
     }
-  }, [caseToken, router])
+  }, [caseToken, loadAttempt, router])
 
   useEffect(() => {
     chatEnd.current?.scrollIntoView({ behavior: motionScrollBehavior(), block: "nearest" })
   }, [messages, isTyping])
 
   useEffect(() => {
-    if (loading || !caseFile.decision || !witnesses.length) return
-    localStorage.setItem("jury_witnesses", JSON.stringify(witnesses))
-    localStorage.setItem("jury_messages", JSON.stringify(messages.filter((message) => !message.thinking)))
-    localStorage.setItem("jury_insights", JSON.stringify(insights))
-    localStorage.setItem("jury_latest_round", JSON.stringify(latestRound))
-    localStorage.setItem("jury_asked", String(asked))
-    localStorage.setItem("jury_warning", warning)
-  }, [asked, caseFile.decision, insights, latestRound, loading, messages, warning, witnesses])
+    if (!storageReady.current || loading || loadedCaseToken !== caseToken || !caseFile.decision || !witnesses.length) return
+    const storage = juryCaseStorage(caseToken)
+    storage.setItem("jury_witnesses", JSON.stringify(witnesses))
+    storage.setItem("jury_messages", JSON.stringify(messages.filter((message) => !message.thinking)))
+    storage.setItem("jury_insights", JSON.stringify(insights))
+    storage.setItem("jury_latest_round", JSON.stringify(latestRound))
+    storage.setItem("jury_asked", String(asked))
+    storage.setItem("jury_warning", warning)
+  }, [asked, caseFile.decision, caseToken, insights, latestRound, loadedCaseToken, loading, messages, warning, witnesses])
 
   const sendQuestion = async (question: string, method: Strategy = strategy) => {
     const text = question.trim()
@@ -526,9 +557,10 @@ function JuryPageContent() {
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "裁决生成失败")
-      localStorage.setItem("jury_verdict", JSON.stringify(data))
+      if (!storageReady.current) return
+      juryCaseStorage(caseToken).setItem("jury_verdict", JSON.stringify(data))
       startTransition(() => {
-        router.push("/verdict")
+        router.push(juryCaseHref("/verdict", caseToken))
       })
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "生成裁决失败，请重试")
@@ -537,7 +569,6 @@ function JuryPageContent() {
   }
 
   const exitCase = () => {
-    clearJuryResults()
     startTransition(() => {
       router.replace("/start")
     })
@@ -550,9 +581,17 @@ function JuryPageContent() {
     : asked > 0
       ? `已完成 ${asked} 回合，采纳 ${insights.length} 条证据。下一回合，试着换一种质询策略。`
       : "每个问题都会询问全部证人。我会只保留相关回应，并整理成能用于裁决的笔记。"
+  const hasQuestionHistory = messages.some((message) => message.role === "user")
+  const beginWithFiledQuestion = Boolean(caseFile.focusQuestion && !hasQuestionHistory)
+  const additionalQuestion = caseFile.focusQuestion !== caseFile.decision ? caseFile.focusQuestion : ""
+  const openHearing = () => {
+    const params = new URLSearchParams({ case: caseToken })
+    if (beginWithFiledQuestion) params.set("open", "1")
+    startTransition(() => { router.push(`/hearing?${params}`, { transitionTypes: ["nav-forward"] }) })
+  }
 
   return (
-    <main className="jury-shell jury-page-enter">
+    <main className="jury-shell jury-page-enter jury-preparation">
       {intro && (
         <div className="jury-intro" aria-hidden="true">
           <div className="intro-ring" />
@@ -614,11 +653,11 @@ function JuryPageContent() {
       </header>
 
       <section className="case-strip">
-        <div><span>本案决定</span><strong>{caseFile.decision || "正在读取案卷……"}</strong></div>
-        <div className="case-reason">
-          <span>{caseFile.focusQuestion ? "你最想知道" : "你目前的想法"}</span>
-          <p>{caseFile.focusQuestion || caseFile.reason || "进入询问室后，刘看山会帮你找关键问题"}</p>
-        </div>
+        <div><span>{caseFile.focusQuestion === caseFile.decision ? "你的问题" : "本案决定"}</span><strong>{caseFile.decision || "正在读取案卷……"}</strong></div>
+        {(additionalQuestion || caseFile.reason) && <div className="case-reason">
+          <span>{additionalQuestion ? "你最想知道" : "你目前的想法"}</span>
+          <p>{additionalQuestion || caseFile.reason}</p>
+        </div>}
         {caseFile.options?.length === 2 && <div className="case-options"><span>A</span>{caseFile.options[0]}<span>B</span>{caseFile.options[1]}</div>}
       </section>
 
@@ -633,19 +672,24 @@ function JuryPageContent() {
         </div>
       )}
 
-      {loading ? (
+      {loading || loadedCaseToken !== caseToken ? (
         <section className="summoning-panel">
           <LiuKanshan pose="thinking" />
           <div><span className="file-kicker">SUMMONING WITNESSES</span><h1>刘看山正在传唤证人</h1><p>{caseFile.focusQuestion
             ? `围绕「${caseFile.decision}」和你最想知道的「${caseFile.focusQuestion}」检索知乎经历；找不到足够原文时会标出演示角色。`
             : `寻找与「${caseFile.decision}」相关的知乎经历；找不到足够原文时会标出演示角色。`}</p><div className="loading-line"><span /></div></div>
         </section>
+      ) : !witnesses.length ? (
+        <section className="edition-retry">
+          <h1>暂时没找到可核对的经历</h1>
+          <button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>重新找证人</button>
+        </section>
       ) : (
         <div className="jury-layout prep-layout">
           <aside className="witness-panel">
             <div className="panel-heading">
-              <span>WITNESSES</span><h2>证人席 · {witnesses.length} 位</h2>
-              <p>先看清每个人的经历和作证视角，再进入询问室</p>
+              <h2>证人席 · {witnesses.length} 位</h2>
+              <p>先看这些经历能帮你查什么。证人角色依据公开回答重构。</p>
             </div>
             <div className="witness-list prep-witness-list">
               {witnesses.map((witness, index) => (
@@ -653,7 +697,7 @@ function JuryPageContent() {
                   <WitnessAvatar index={index} className="prep-witness-avatar" />
                   <div className="prep-witness-body">
                     <div className="prep-witness-top"><strong>{witness.name}</strong><span>{String(index + 1).padStart(2, "0")}</span></div>
-                    <div className="prep-witness-role">{witness.role || "经历核对"} · {witness.isDemo ? "机制演示" : "真实知乎回答"}</div>
+                    <div className="prep-witness-role">{witness.role || "经历核对"} · {witness.isDemo ? "演示材料" : witness.sourceUrl ? "知乎原文可查" : "来源待核对"}</div>
                     <h3>{witness.title || "一条与本案相关的真实经历"}</h3>
                     <p>「{witness.quote.length > 110 ? `${witness.quote.slice(0, 110)}…` : witness.quote}」</p>
                     {witness.sourceUrl && !witness.isDemo
@@ -669,18 +713,11 @@ function JuryPageContent() {
           <section className="hearing-panel prep-panel">
             <div className="prep-stage">
               <div className="prep-mascot"><LiuKanshan pose="guide" /></div>
-              <span className="prep-kicker">READY TO QUESTION / 开庭准备完成</span>
-              <h2>证人已到席，<br />准备好开始询问了吗？</h2>
-              <p className="prep-lead">{witnesses.length} 位证人的经历都在左侧展开。准备好后进入询问室，向全部证人同题发问；若都没覆盖，系统会自动再检索新证人。</p>
-              <div className="prep-steps">
-                <span><b>01</b>先看证人的经历卡</span>
-                <span><b>02</b>进入询问室发问</span>
-                <span><b>03</b>三回合后出裁决</span>
-              </div>
-              <button className="start-questioning" type="button" onClick={() => { startTransition(() => { router.push(`/hearing?case=${Date.now()}`) }) }}>
-                <span>开始询问</span><b>→</b>
+              <h2>证人已到席</h2>
+              <p className="prep-lead">{beginWithFiledQuestion ? "看完证人经历，确认开庭后，立案时的问题会原样交给他们。" : "看完证人经历，你可以进入庭审记录继续提问。"}</p>
+              <button className="start-questioning" type="button" onClick={openHearing}>
+                <span>{beginWithFiledQuestion ? "开庭，发出原问题" : hasQuestionHistory ? "继续询问" : "开始询问"}</span><b aria-hidden="true">→</b>
               </button>
-              <p className="prep-footnote">进入后可用「我反对」当庭质疑，看山笔记在右侧悬浮窗随时查看</p>
             </div>
           </section>
         </div>

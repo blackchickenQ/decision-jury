@@ -3,14 +3,19 @@
 import BrandIcon from "../brand-icon"
 
 import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { startTransition } from "react"
-import { useLayoutEffect, useRef, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { Suspense, startTransition, useLayoutEffect, useRef, useState } from "react"
 import LiuKanshan from "../liu-kanshan"
 import { MODES, type Mode } from "./shared"
+import { juryCaseHref } from "../jury-state"
 
 export default function CaseSelectPage() {
+  return <Suspense fallback={<main className="home-shell select-shell" aria-busy="true" />}><CaseSelect /></Suspense>
+}
+
+function CaseSelect() {
   const router = useRouter()
+  const returnCase = useSearchParams().get("returnCase")
   const [chosen, setChosen] = useState<Mode | null>(null)
   const navigationTimer = useRef<number | null>(null)
 
@@ -30,7 +35,8 @@ export default function CaseSelectPage() {
     navigationTimer.current = window.setTimeout(() => {
       navigationTimer.current = null
       startTransition(() => {
-        router.push(`/case/${mode}`)
+        const path = "/case/" + mode
+        router.push(returnCase ? path + "?" + new URLSearchParams({ returnCase }) : path)
       })
     }, 480)
   }
@@ -91,7 +97,7 @@ export default function CaseSelectPage() {
             ))}
           </div>
 
-          <Link className="select-back" href="/start" transitionTypes={["nav-back"]}>← 返回主界面</Link>
+          <Link className="select-back" href={returnCase ? juryCaseHref("/verdict", returnCase) : "/start"} transitionTypes={["nav-back"]}>{returnCase ? "← 返回原裁决" : "← 返回主界面"}</Link>
         </div>
       </section>
 

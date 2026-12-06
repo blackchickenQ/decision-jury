@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 const STEPS = [
   {
@@ -26,29 +26,41 @@ const STEPS = [
 export default function Onboarding({ onStartSample }: { onStartSample?: () => void }) {
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState(0)
+  const [direction, setDirection] = useState<"forward" | "back">("forward")
+  const trigger = useRef<HTMLButtonElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const dismiss = useRef<HTMLButtonElement>(null)
+  const next = useRef<HTMLButtonElement>(null)
+  const isLast = step === STEPS.length - 1
 
   useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false)
-      }
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
+    const modal = dialog.current
+    if (!open || !modal) return
+    modal.showModal()
+    dismiss.current?.focus()
+    return () => modal.close()
   }, [open])
 
   const close = () => {
+    dialog.current?.close()
     setOpen(false)
+    trigger.current?.focus()
   }
 
   const showGuide = () => {
     setStep(0)
+    setDirection("forward")
     setOpen(true)
   }
 
+  const move = (offset: -1 | 1) => {
+    setDirection(offset === 1 ? "forward" : "back")
+    setStep((value) => Math.min(STEPS.length - 1, Math.max(0, value + offset)))
+    if (offset === -1 && step === 1) next.current?.focus()
+  }
+
   const finish = () => {
-    setOpen(false)
+    close()
     onStartSample?.()
   }
 
@@ -56,40 +68,52 @@ export default function Onboarding({ onStartSample }: { onStartSample?: () => vo
 
   return (
     <>
-      <button className="guide-trigger" type="button" onClick={showGuide}>
-        <span>?</span> 怎么用
+      <button ref={trigger} className="guide-trigger" type="button" onClick={showGuide} aria-haspopup="dialog" aria-expanded={open}>
+        <span aria-hidden="true">?</span> 怎么用
       </button>
 
       {open && (
-        <div className="guide-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
-          <section className="guide-dialog" role="dialog" aria-modal="true" aria-labelledby="guide-title">
-            <button className="guide-skip" type="button" onClick={close}>跳过</button>
+        <dialog
+          ref={dialog}
+          className="guide-backdrop"
+          aria-labelledby="guide-title"
+          onCancel={(event) => { event.preventDefault(); close() }}
+          onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}
+          onKeyDown={(event) => {
+            if (event.key !== "Tab") return
+            const edge = event.shiftKey ? dismiss.current : next.current
+            if (document.activeElement !== edge) return
+            event.preventDefault()
+            const destination = event.shiftKey ? next.current : dismiss.current
+            destination?.focus()
+          }}
+        >
+          <section className="guide-dialog">
+            <button ref={dismiss} className="guide-skip" type="button" onClick={close}>关闭指南</button>
             <div className="guide-progress" aria-label={`第 ${step + 1} 步，共 ${STEPS.length} 步`}>
               {STEPS.map((item, index) => <span key={item.eyebrow} className={index <= step ? "active" : ""} />)}
             </div>
-            <span className="guide-eyebrow">{current.eyebrow}</span>
-            <h2 id="guide-title">{current.title}</h2>
-            <p className="guide-description">{current.description}</p>
-            <ul className="guide-points">
-              {current.points.map((point, index) => (
-                <li key={point}><b>{index + 1}</b><span>{point}</span></li>
-              ))}
-            </ul>
-            <div className="guide-actions">
-              <button type="button" className="guide-back" disabled={step === 0} onClick={() => setStep((value) => Math.max(0, value - 1))}>上一步</button>
-              {step < STEPS.length - 1 ? (
-                <button type="button" className="guide-next" onClick={() => setStep((value) => Math.min(STEPS.length - 1, value + 1))}>知道了，继续</button>
-              ) : (
-                <button type="button" className="guide-next" onClick={finish}>{onStartSample ? "用示例开始" : "知道了，开始体验"}</button>
-              )}
+            <div className="guide-step-region" aria-live="polite" aria-atomic="true">
+              <div key={step} className="guide-step" data-direction={direction}>
+                <span className="guide-eyebrow">{current.eyebrow}</span>
+                <h2 id="guide-title">{current.title}</h2>
+                <p className="guide-description">{current.description}</p>
+                <ul className="guide-points">
+                  {current.points.map((point, index) => (
+                    <li key={point}><b>{index + 1}</b><span>{point}</span></li>
+                  ))}
+                </ul>
+              </div>
             </div>
-            {step === STEPS.length - 1 && onStartSample && (
-              <button className="guide-self-start" type="button" onClick={close}>
-                我自己输入一个决定
+            <div className="guide-actions">
+              <button type="button" className="guide-back" disabled={step === 0} onClick={() => move(-1)}>上一步</button>
+              {isLast && onStartSample && <button type="button" className="guide-close-action" onClick={close}>关闭</button>}
+              <button ref={next} type="button" className="guide-next" onClick={isLast ? (onStartSample ? finish : close) : () => move(1)}>
+                {isLast ? (onStartSample ? "用示例开始" : "关闭") : "知道了，继续"}
               </button>
-            )}
+            </div>
           </section>
-        </div>
+        </dialog>
       )}
     </>
   )

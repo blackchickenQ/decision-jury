@@ -1,11 +1,13 @@
 import { callChatJson, extractJsonObject } from "../llm"
 
 type CaseFile = {
+  mode?: "single" | "compare" | "premortem"
   decision?: string
   focusQuestion?: string
   reason?: string
   constraint?: string
   coreUnknown?: string
+  options?: string[]
 }
 
 type WitnessInput = {
@@ -32,6 +34,7 @@ type Testimony = {
 type Synthesis = {
   answer: string
   changeCondition?: string
+  keyEvidence?: { testimony: number; interpretation: string }
   limited?: boolean
 }
 
@@ -81,7 +84,7 @@ export async function POST(req: Request) {
 
 别用“做好心理准备”“充分调研”“视情况而定”之类没有决策信息的句子。条件要能被当事人观察或核验。例如，对“先拿到付费再休学吗”，可以说明先在现有时间里跑通一笔付款，再核对同类需求能否重复、交付要花多少时间；单笔付款不足以支持休学。对“要不要换工作”，可以用书面 offer 里的岗位职责、实际薪酬和试用条款对照用户底线，不能只说“拿到好 offer 再换”。例子的结论不能照搬给其他问题。
 
-回答长度随问题变化。只输出 JSON：{"answer":"自然、直接的回答","changeCondition":"可观察的改判条件，或空字符串"}`
+回答长度随问题变化。第一句话给出针对用户本人问题的直接判断，并带上最重要的条件。需要展开时另起短段。若一条带原文片段的真实回应用于支持、限制或质疑判断，可以用 keyEvidence 指向它，testimony 是本轮回应行首的序号，interpretation 用一句话解释这个片段怎样影响判断。不要把号称相关的回应当作支持证据。没有合适的来源时，正文写明还缺哪项证据，并把 keyEvidence 设为 null。没有改判条件时 changeCondition 返回空字符串。只输出 JSON：{"answer":"自然、直接的回答","changeCondition":"可观察的改判条件，或空字符串","keyEvidence":{"testimony":1,"interpretation":"一句具体的 AI 解读"}}`
 
     const counterPrompt = priorAnswer && alternateCondition
       ? "\n本轮是条件对比。只改变【假设新条件】这一项，其余事实仍用原案卷。首句直接说明原判断是否改变。指出一条受影响的前提，再给一个验证动作。不把假设当成已发生的事实。"
@@ -94,12 +97,14 @@ export async function POST(req: Request) {
         {
           role: "user",
           content: `【决定】${caseFile.decision || "未提供"}
+【玩法】${caseFile.mode || "single"}
+【对比选项】${Array.isArray(caseFile.options) ? caseFile.options.map((option, index) => `${index === 0 ? "A" : "B"}：${option}`).join(" / ") || "无" : "无"}
 【最相信的判断】${caseFile.reason || "未提供"}
 【底线】${caseFile.constraint || "未提供"}
 【用户最初写下的问题】${caseFile.focusQuestion || "未单独填写；以本轮问题为准"}
 【当前核心未知】${caseFile.coreUnknown || "未提供"}
 【现有证人摘要】${witnesses.map((witness) => `${witness.name || witness.tag || "证人"}${witness.isDemo ? "（演示）" : ""}：${witness.quote || ""}`).join("\n")}
-【本轮证人或证词回答】${testimonies.map((item) => `${item.name || "证人"}（${item.role || "证词"}，${item.coverage || "none"}${item.isDemo ? "，演示材料" : ""}）：${item.reply || "未覆盖"}${item.evidenceQuote ? `\n原文片段：${item.evidenceQuote}` : ""}`).join("\n")}
+【本轮证人或证词回答】${testimonies.map((item, index) => `${index + 1}. ${item.name || "证人"}（${item.role || "证词"}，${item.coverage || "none"}${item.isDemo ? "，演示材料" : ""}）：${item.reply || "未覆盖"}${item.evidenceQuote ? `\n原文片段：${item.evidenceQuote}` : ""}`).join("\n")}
 【此前对质】${history.map((item) => `${item.who || "记录"}：${item.text || ""}`).join("\n")}
 【此前判断】${priorAnswer || "本轮无需推翻特定判断"}
 【假设新条件】${alternateCondition || "无"}
@@ -118,6 +123,16 @@ export async function POST(req: Request) {
     const parsedSynthesis: Synthesis = {
       answer: answer.slice(0, 1000),
       changeCondition: toText(parsed?.changeCondition).slice(0, 220),
+    }
+    const evidenceChoice = parsed?.keyEvidence
+    if (evidenceChoice && typeof evidenceChoice === "object" && "testimony" in evidenceChoice && "interpretation" in evidenceChoice) {
+      const { testimony, interpretation } = evidenceChoice
+      if (typeof testimony === "number" && Number.isInteger(testimony) && typeof interpretation === "string") {
+        const source = testimonies[testimony - 1]
+        if (source?.evidenceQuote?.trim() && !source.isDemo && (source.coverage === "direct" || source.coverage === "partial") && interpretation.trim()) {
+          parsedSynthesis.keyEvidence = { testimony, interpretation: interpretation.trim().slice(0, 120) }
+        }
+      }
     }
     const asksUserSampleSize = /(多少|几|几个|几位|几名|几人).{0,12}(用户|客户|目标对象|受访者|样本|人|位|名)|(用户|客户|目标对象|受访者|样本).{0,12}(多少|几|几个|人数|样本数)/.test(question)
     const relevantEvidence = testimonies

@@ -1933,7 +1933,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 .guide-trigger:hover { transform: translateY(-3px); box-shadow: 0 14px 28px rgba(5,16,31,.3); }
 .guide-trigger span { display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid rgba(255,255,255,.45); border-radius: 50%; font: 10px Georgia, serif; }
-.guide-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 22px; background: rgba(5,14,28,.72); backdrop-filter: blur(8px); animation: review-fade var(--duration-fast) ease both; }
+.guide-backdrop { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; place-items: center; padding: 22px; background: rgba(5,14,28,.72); backdrop-filter: blur(8px); animation: review-fade var(--duration-fast) ease both; }
+.guide-backdrop[open] { display: grid; }
+.guide-backdrop::backdrop { background: transparent; }
 .guide-dialog { width: min(540px, 100%); max-height: min(88vh, 720px); overflow-y: auto; padding: 30px 32px 25px; position: relative; background: var(--card); color: var(--ink); border: 1px solid #d9d3c7; border-radius: var(--radius-lg); box-shadow: 0 28px 90px rgba(0,0,0,.28); animation: review-modal-in .38s var(--ease-spring) both; }
 .guide-skip { position: absolute; top: 13px; right: 15px; padding: 4px 6px; border: 0; background: transparent; color: #8f8a80; font-size: 10px; }
 .guide-progress { display: flex; gap: 6px; margin-bottom: 24px; }

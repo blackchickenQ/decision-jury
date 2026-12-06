@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
 import ExportArticle from "../export-article"
 import { getReviewById, getDueReview, completeReview, formatDate, type ReviewRecord, type ClosingReport } from "../review"
-import { ensureJuryStateVersion } from "../jury-state"
+import { juryCaseStorage } from "../jury-state"
 
 type Branch = "pass" | "mixed" | "fail"
 const BRANCHES: { id: Branch; label: string; hint: string; tone: string }[] = [
@@ -39,7 +39,6 @@ function ClosingPageContent() {
 
   useEffect(() => {
     const initialize = window.setTimeout(() => {
-      ensureJuryStateVersion()
       const id = searchParams.get("id")
       const found = (id && getReviewById(id)) || getDueReview()
       if (found) {
@@ -98,16 +97,25 @@ function ClosingPageContent() {
   }
 
   const snapshot = record?.snapshot
+  const readCaseEvidence = (key: "jury_witnesses" | "jury_insights") => {
+    if (!record) return "[]"
+    if (record.caseId) return juryCaseStorage(record.caseId).getItem(key) || "[]"
+    const legacy = JSON.parse(localStorage.getItem("jury_case") || "null")
+    if (legacy?.decision !== record.decision) return "[]"
+    if (record.caseCreatedAt ? legacy.createdAt !== record.caseCreatedAt : JSON.parse(localStorage.getItem("jury_verdict") || "null")?.verdict !== record.verdict) return "[]"
+    return localStorage.getItem(key) || "[]"
+  }
+
   const witnesses = () => {
     try {
-      return JSON.parse(localStorage.getItem("jury_witnesses") || "[]") as { name?: string; tag?: string; quote?: string; sourceUrl?: string; isDemo?: boolean }[]
+      return JSON.parse(readCaseEvidence("jury_witnesses")) as { name?: string; tag?: string; quote?: string; sourceUrl?: string; isDemo?: boolean }[]
     } catch {
       return []
     }
   }
   const insights = () => {
     try {
-      return JSON.parse(localStorage.getItem("jury_insights") || "[]") as { text?: string; witness?: string }[]
+      return JSON.parse(readCaseEvidence("jury_insights")) as { text?: string; witness?: string }[]
     } catch {
       return []
     }

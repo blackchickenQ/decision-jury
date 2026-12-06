@@ -9,7 +9,8 @@ import { getDueReview, formatDate, type ReviewRecord } from "../review"
 import Onboarding from "../onboarding"
 import LiuKanshan from "../liu-kanshan"
 import { CourtDrawing } from "../court-art"
-import { clearJuryResults, markJuryStateVersion } from "../jury-state"
+import { createJuryCase, juryCaseHref } from "../jury-state"
+import WitnessAvatar from "../witness-avatars"
 
 const DEMO_CASE = {
   mode: "single" as const,
@@ -20,6 +21,12 @@ const DEMO_CASE = {
   options: [] as string[],
   createdAt: new Date().toISOString(),
 }
+
+const PREVIEW_WITNESSES = [
+  { index: 2, role: "经历核对" },
+  { index: 1, role: "风险核对" },
+  { index: 0, role: "反例核对" },
+]
 
 export default function StartPage() {
   const router = useRouter()
@@ -43,18 +50,15 @@ export default function StartPage() {
 
   const openCase = (caseFile: typeof DEMO_CASE) => {
     if (entering) return
+    let caseId: string
     try {
-      localStorage.setItem("jury_case", JSON.stringify({ ...caseFile, createdAt: new Date().toISOString() }))
-      localStorage.setItem("jury_decision", caseFile.decision)
-      localStorage.setItem("jury_reason", caseFile.reason)
-      clearJuryResults()
-      markJuryStateVersion()
+      caseId = createJuryCase(caseFile)
     } catch {
       setError("浏览器暂时无法保存案卷，请检查是否允许站点存储。")
       return
     }
     startTransition(() => {
-      router.push(`/hearing?case=${Date.now()}&ask=1`, { transitionTypes: ["nav-forward"] })
+      router.push(juryCaseHref("/jury", caseId), { transitionTypes: ["nav-forward"] })
     })
   }
 
@@ -68,7 +72,7 @@ export default function StartPage() {
 
   return (
     <main className={`decision-entry ${entering ? "court-opening" : ""}`}>
-      {entering && <div className="court-page-turn" aria-hidden="true"><span>开庭</span></div>}
+      {entering && <div className="court-page-turn" aria-hidden="true"><span>立案</span></div>}
       {dueReview && (
         <div className="review-modal-backdrop" role="dialog" aria-modal="true" aria-label="14 天复盘提醒">
           <div className="review-modal">
@@ -98,20 +102,21 @@ export default function StartPage() {
           <span>问定 <small>决策陪审团</small></span>
         </div>
         <nav className="entry-nav" aria-label="其他入口">
-          <Onboarding onStartSample={startDemo} />
           <Link href="/case">其他玩法 <span aria-hidden="true">↗</span></Link>
+          <Onboarding onStartSample={startDemo} />
         </nav>
       </header>
 
       <section className="entry-stage">
         <div className="entry-main">
-          <h1>有件事，<br />拿不定主意？</h1>
-          <p className="entry-lead">先写你最纠结的那一句。刘看山去找几段知乎上的亲身经历，陪你看看哪些能用在自己身上。</p>
+          <p className="entry-desk-label">立案台</p>
+          <h1>有件事拿不定？<br /><em>请证人上场。</em></h1>
+          <p className="entry-lead">写下一个拿不定的决定。刘看山请来相关的知乎经历，帮你看清现在怎样选、什么证据会改变判断。</p>
           <form className="entry-form" onSubmit={submitQuestion}>
             <label htmlFor="entry-question">你最想弄清楚什么？</label>
             <textarea id="entry-question" rows={3} maxLength={300} value={question}
               aria-invalid={Boolean(error)} aria-describedby={error ? "entry-error" : undefined}
-              placeholder="例如：我该先拿到付费客户，再考虑休学创业吗？"
+              placeholder="例如：我想找一份好工作，要先考研还是先实习？"
               onChange={(event) => { setQuestion(event.target.value); setError("") }} />
             <details>
               <summary>补充我的条件（选填）</summary>
@@ -119,25 +124,45 @@ export default function StartPage() {
               <input id="entry-constraint" value={constraint} maxLength={200} onChange={(event) => setConstraint(event.target.value)} placeholder="例如：每周只有周末可用，最多投入 5 万元" />
             </details>
             {error && <p id="entry-error" role="alert">{error}</p>}
-            <button className="entry-submit" type="submit" disabled={entering}>
-              {entering ? "正在打开案卷…" : "请看山一起看看"} <span aria-hidden="true">→</span>
-            </button>
+            <div className="entry-form-actions">
+              <button className="entry-submit" type="submit" disabled={entering}>
+                {entering ? "正在打开案卷…" : "立案，查看证人"} <span aria-hidden="true">→</span>
+              </button>
+              <button className="entry-demo-button" type="button" onClick={startDemo} disabled={entering}>用这个示例试一次</button>
+            </div>
           </form>
+          <ol className="entry-court-steps" aria-label="庭审流程">
+            <li><strong>立案</strong><span>写下问题</span></li>
+            <li><strong>对质</strong><span>查原文、提异议</span></li>
+            <li><strong>裁决</strong><span>带走 7 天实验</span></li>
+          </ol>
         </div>
 
         <aside className="entry-example" aria-labelledby="entry-example-title">
-          <div className="entry-court-art">
-            <CourtDrawing />
-            <LiuKanshan className="entry-host" />
-            <span>刘看山 · 主持人</span>
+          <div className="entry-court-preview">
+            <div className="entry-court-art">
+              <CourtDrawing />
+              <div aria-hidden="true"><LiuKanshan className="entry-host" /></div>
+              <p className="entry-host-caption">刘看山主持</p>
+            </div>
+            <p className="entry-witness-label">证人席 <span>不同经历，同题作证</span></p>
+            <ul className="entry-witness-seats" aria-label="示意证人视角">
+              {PREVIEW_WITNESSES.map(({ index, role }) => (
+                <li key={role}>
+                  <span aria-hidden="true"><WitnessAvatar index={index} /></span>
+                  <span>{role}</span>
+                </li>
+              ))}
+            </ul>
           </div>
-          <span className="entry-example-label">示例案卷</span>
-          <h2 id="entry-example-title">先验证付费，再决定要不要休学？</h2>
-          <dl>
-            <div><dt>看山的批注</dt><dd>先用一个周末试着卖出去。有人说愿意买，和有人真的付了钱，中间还差一步。</dd></div>
-            <div><dt>什么时候再想休学</dt><dd>等同类客户开始陆续付款，再拿实际收入和交付时间算一笔账。</dd></div>
-          </dl>
-          <button type="button" onClick={startDemo} disabled={entering}>用这个示例试一次 <span aria-hidden="true">→</span></button>
+          <div className="entry-example-file">
+            <span className="entry-example-label">示例案卷</span>
+            <h2 id="entry-example-title">先验证付费，再决定要不要休学？</h2>
+            <dl>
+              <div><dt>AI 合议席 · 当前判断</dt><dd>先做一次付费试卖。口头说愿意买，还不足以支持休学。</dd></div>
+              <div><dt>什么会改判</dt><dd>如果陆续有同类客户实际付款，再用收入和交付成本重算。</dd></div>
+            </dl>
+          </div>
         </aside>
       </section>
 

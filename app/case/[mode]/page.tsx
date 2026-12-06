@@ -3,15 +3,34 @@
 import BrandIcon from "../../brand-icon"
 
 import Link from "next/link"
-import { useParams, useRouter } from "next/navigation"
-import { Suspense, useState, startTransition } from "react"
+import { useParams, useRouter, useSearchParams } from "next/navigation"
+import { Suspense, useEffect, useState, startTransition } from "react"
 import LiuKanshan from "../../liu-kanshan"
 import { MODES, PRESETS, isValidMode, type Mode } from "../shared"
-import { clearJuryResults, markJuryStateVersion } from "../../jury-state"
+import { JURY_EDIT_DRAFT_KEY, createJuryCase, juryCaseHref, juryCaseStorage, resolveJuryCaseId } from "../../jury-state"
+
+type EditableCase = { mode: Mode; decision: string; focusQuestion: string; reason: string; constraint: string; options: string[] }
+
+function normalizeCase(mode: Mode, file: Partial<EditableCase>): EditableCase {
+  return {
+    mode,
+    decision: file.decision?.trim() || "",
+    focusQuestion: file.focusQuestion?.trim() || "",
+    reason: file.reason?.trim() || "",
+    constraint: file.constraint?.trim() || "",
+    options: mode === "compare" ? [file.options?.[0]?.trim() || "", file.options?.[1]?.trim() || ""] : [],
+  }
+}
 
 function CaseQuestionInner() {
   const params = useParams()
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const isEditing = searchParams.get("edit") === "1"
+  const caseToken = searchParams.get("case")
+  const returnCase = searchParams.get("returnCase")
+  const chooserHref = returnCase ? "/case?" + new URLSearchParams({ returnCase }) : "/case"
+  const hearingHref = caseToken ? `/hearing?${new URLSearchParams({ case: caseToken })}` : "/hearing"
   const rawMode = params?.mode
   const mode: Mode = isValidMode(rawMode) ? rawMode : "single"
   const activeMode = MODES.find((item) => item.id === mode) ?? MODES[0]
@@ -22,8 +41,36 @@ function CaseQuestionInner() {
   const [constraint, setConstraint] = useState("")
   const [options, setOptions] = useState(["", ""])
   const [error, setError] = useState("")
+  const [editSnapshot, setEditSnapshot] = useState<{ key: string | null; file: EditableCase } | null | undefined>()
+
+  useEffect(() => {
+    if (!isEditing) return
+    const initialize = window.setTimeout(() => {
+      try {
+        const caseId = resolveJuryCaseId(caseToken || "")
+        const raw = caseId && juryCaseStorage(caseId).getItem("jury_case")
+        const previous = raw ? JSON.parse(raw) as Partial<EditableCase> : {}
+        if (!previous.decision || (previous.mode || "single") !== mode) {
+          setEditSnapshot(null)
+          return
+        }
+        const file = normalizeCase(mode, previous)
+        setDecision(file.decision)
+        setFocusQuestion(file.focusQuestion)
+        setReason(file.reason)
+        setConstraint(file.constraint)
+        setOptions(mode === "compare" ? file.options : ["", ""])
+        setEditSnapshot({ key: raw, file })
+      } catch {
+        setEditSnapshot(null)
+      }
+    }, 0)
+    return () => window.clearTimeout(initialize)
+  }, [caseToken, isEditing, mode])
 
   const modePresets = PRESETS.filter((preset) => preset.mode === mode)
+  const formCase = normalizeCase(mode, { decision, focusQuestion, reason, constraint, options })
+  const changed = editSnapshot && JSON.stringify(formCase) !== JSON.stringify(editSnapshot.file)
 
   const fillPreset = (preset: (typeof PRESETS)[number]) => {
     setDecision(preset.decision)
@@ -35,22 +82,27 @@ function CaseQuestionInner() {
   }
 
   const openCase = () => {
-    const caseFile = {
-      mode,
-      decision: decision.trim(),
-      focusQuestion: focusQuestion.trim(),
-      reason: reason.trim(),
-      constraint: constraint.trim(),
-      options: mode === "compare" ? options.map((item) => item.trim()) : [],
-      createdAt: new Date().toISOString(),
+    let caseId: string
+    try {
+      if (isEditing) {
+        const editedCaseId = resolveJuryCaseId(caseToken || "")
+        if (!editSnapshot || !editedCaseId || juryCaseStorage(editedCaseId).getItem("jury_case") !== editSnapshot.key) {
+          setError("当前案卷已在别处更换，请返回查看后再编辑。")
+          return
+        }
+        if (!changed) {
+          router.replace(juryCaseHref("/hearing", editedCaseId))
+          return
+        }
+      }
+      caseId = createJuryCase(formCase)
+    } catch {
+      setError("浏览器暂时无法保存案卷，请检查是否允许站点存储。")
+      return
     }
-    localStorage.setItem("jury_case", JSON.stringify(caseFile))
-    localStorage.setItem("jury_decision", caseFile.decision)
-    localStorage.setItem("jury_reason", caseFile.reason)
-    clearJuryResults()
-    markJuryStateVersion()
+    try { sessionStorage.removeItem(JURY_EDIT_DRAFT_KEY) } catch { /* Optional draft storage. */ }
     startTransition(() => {
-      router.push(`/jury?case=${Date.now()}`)
+      router.push(juryCaseHref("/jury", caseId))
     })
   }
 
@@ -66,6 +118,15 @@ function CaseQuestionInner() {
     openCase()
   }
 
+  if (isEditing && !editSnapshot) {
+    return <main className="home-shell">
+      <section className="edition-retry">
+        <h1>{editSnapshot === undefined ? "正在读取原案卷…" : "暂时无法读取原案卷"}</h1>
+        {editSnapshot === null && <Link href={hearingHref} replace>返回庭审</Link>}
+      </section>
+    </main>
+  }
+
   return (
     <main className="home-shell question-shell">
       <header className="site-header">
@@ -79,20 +140,20 @@ function CaseQuestionInner() {
       <div className="question-dark-zone">
       <section className="home-hero question-hero">
         <div className="hero-story">
-          <div className="eyebrow"><span />第二步 / 填写问题</div>
-          <h1>把你的决定<br />交给证人席。<br /><em>{activeMode.name}</em></h1>
-          <p className="hero-lead">{activeMode.description}。先写下你要做的选择；也可以告诉刘看山你最想知道什么，他会优先围绕这个问题找证据、给答案。</p>
+          <div className="eyebrow"><span />{isEditing ? "修改案卷" : "第二步 / 填写问题"}</div>
+          <h1>{isEditing ? <>修改你的<br />决定或条件。</> : <>把你的决定<br />交给证人席。</>}<br /><em>{activeMode.name}</em></h1>
+          <p className="hero-lead">{isEditing ? "原问题和条件都在这里。取消编辑可以回到当前问答。" : `${activeMode.description}。先写下你要做的选择，再补充你最想得到的答案。`}</p>
           <div className="companion-note">
             <LiuKanshan pose="guide" />
             <div><strong>刘看山 · 证据引导员</strong><p>写得越具体，证人的反驳就越准。没想好可以直接点右侧示例。</p></div>
           </div>
-          <Link className="question-back" href="/case" replace transitionTypes={["nav-back"]}>← 返回，换一种审理方式</Link>
+          <Link className="question-back" href={isEditing ? hearingHref : chooserHref} replace transitionTypes={["nav-back"]}>{isEditing ? "← 取消编辑，返回庭审" : "← 返回，换一种审理方式"}</Link>
         </div>
 
         <div className="case-intake-wrap">
           <div className="case-intake">
             <div className="file-heading">
-            <div><span className="file-kicker">NEW CASE / 新建案件</span><h2>先写下你正在纠结的事</h2></div>
+            <div><span className="file-kicker">{isEditing ? "修改案卷" : "新建案卷"}</span><h2>{isEditing ? "编辑原问题和条件" : "先写下你正在纠结的事"}</h2></div>
               <span className="file-number">№ 001</span>
             </div>
 
@@ -143,11 +204,11 @@ function CaseQuestionInner() {
             />
 
             {error && <p className="form-error" role="alert">{error}</p>}
-            <button className="primary-cta" type="button" onClick={handleSubmit}><span>让刘看山开庭</span><b>→</b></button>
-            <p className="intake-footnote">只写决定也能开始 · 想问的问题会优先进入审理 · 预计 3–5 分钟</p>
+            <button className="primary-cta" type="button" onClick={handleSubmit}><span>{isEditing ? changed ? "采用修改，开始新庭审" : "返回当前庭审" : "立案，先看证人"}</span><b aria-hidden="true">→</b></button>
+            <p className="intake-footnote">{isEditing ? changed ? "提交后会新开案卷并重新找证人。原庭审会保留。" : "问题和条件都和原案卷一致。" : "只写决定也能开始。补充问题后，开庭时会优先发出这一问。"}</p>
           </div>
 
-          {modePresets.length > 0 && (
+          {!isEditing && modePresets.length > 0 && (
             <div className="preset-row">
               <span>没想好怎么写？试一个</span>
               <div>{modePresets.map((preset) => <button key={preset.label} type="button" onClick={() => fillPreset(preset)}>{preset.label}</button>)}</div>
