@@ -35,6 +35,15 @@
 
 .entry-header { min-height: 76px; border-bottom: 1px solid var(--edition-line); }
 .entry-header .brand { gap: 10px; font-size: 20px; }
+.entry-account { position: relative; }
+.entry-account-button { min-height: 42px; padding: 0 12px; border-radius: 8px; border: 1px solid #98acba; background: transparent; color: #164d84; font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.entry-account-button:hover { background: #e6edf1; }
+.entry-account-notice { position: absolute; right: 0; top: calc(100% + 8px); width: min(290px, 80vw); padding: 12px; display: flex; align-items: start; gap: 8px; background: #fffefa; color: #26394b; border: 1px solid #c7c6bc; border-radius: 8px; box-shadow: 0 6px 20px #192c3a18; font-size: 13px; line-height: 1.55; }
+.entry-account-notice button { flex: none; border: 0; background: transparent; cursor: pointer; font-size: 18px; }
+@media (max-width: 550px) {
+  .decision-entry .entry-header { flex-wrap: wrap; justify-content: space-between; padding-block: 8px; gap: 6px; }
+  .decision-entry .entry-nav { margin-left: auto; }
+}
 .brand-icon {
   display: block;
   flex: none;

@@ -6,7 +6,7 @@ import {
   getOrCreateZhihuOAuthSession,
   getZhihuOAuthSettings,
   isPublicHttpsRequest,
-  safeHearingReturnTo,
+  safeOAuthReturnTo,
   setZhihuOAuthError,
 } from "../../../../lib/zhihu-oauth"
 
@@ -19,7 +19,7 @@ function noStore(response: NextResponse) {
 
 export async function GET(request: NextRequest) {
   const session = await getOrCreateZhihuOAuthSession(request)
-  session.returnTo = safeHearingReturnTo(request.nextUrl.searchParams.get("returnTo"))
+  session.returnTo = safeOAuthReturnTo(request.nextUrl.searchParams.get("returnTo"))
   session.error = null
 
   const settings = getZhihuOAuthSettings()

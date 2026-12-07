@@ -154,7 +154,8 @@ export function getZhihuOAuthSettings(): ZhihuOAuthSettings {
   }
 }
 
-export function safeHearingReturnTo(value: string | null | undefined, fallback = "/hearing") {
+export function safeOAuthReturnTo(value: string | null | undefined, fallback = "/hearing") {
+  if (value === "/" || value === "/start") return value
   if (!value || !value.startsWith("/")) return fallback
   try {
     const url = new URL(value, "https://decision-jury.invalid")
@@ -264,7 +265,7 @@ export function buildOAuthReturnUrl(
     : request.nextUrl.origin
   const target = new URL(session.returnTo || "/hearing", origin)
   target.searchParams.set("oauth", result)
-  if (result === "success") target.searchParams.set("evidence", "1")
+  if (result === "success" && target.pathname === "/hearing") target.searchParams.set("evidence", "1")
   return target
 }
 

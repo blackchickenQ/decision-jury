@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
 
   const stateCheck = verifyZhihuOAuthState(session, returnedState)
   if (!stateCheck.ok) {
-    setZhihuOAuthError(session, "STATE_MISMATCH", "找不到对应的授权请求，或请求已失效。请回到庭审页重新连接知乎。")
+    setZhihuOAuthError(session, "STATE_MISMATCH", "授权请求已失效，请重新连接知乎。")
     return noStore(NextResponse.redirect(buildOAuthReturnUrl(request, session, "error"), 302))
   }
 

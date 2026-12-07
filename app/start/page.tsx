@@ -1,10 +1,11 @@
 "use client"
 
 import BrandIcon from "../brand-icon"
+import ZhihuAccount from "./zhihu-account"
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useEffect, useState, useTransition, type FormEvent } from "react"
+import { useEffect, useRef, useState, useTransition, type FormEvent } from "react"
 import { getDueReview, formatDate, type ReviewRecord } from "../review"
 import Onboarding from "../onboarding"
 import LiuKanshan from "../liu-kanshan"
@@ -33,11 +34,25 @@ export default function StartPage() {
   const [entering, startTransition] = useTransition()
   const [question, setQuestion] = useState("")
   const [constraint, setConstraint] = useState("")
+  const conditions = useRef<HTMLDetailsElement>(null)
   const [error, setError] = useState("")
   const [dueReview, setDueReview] = useState<ReviewRecord | null>(null)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDueReview(getDueReview()), 0)
+    const timer = window.setTimeout(() => {
+      setDueReview(getDueReview())
+      try {
+        const raw = sessionStorage.getItem("jury_home_oauth_draft")
+        if (!raw) return
+        sessionStorage.removeItem("jury_home_oauth_draft")
+        const draft = JSON.parse(raw)
+        if (typeof draft.question === "string") setQuestion(draft.question)
+        if (typeof draft.constraint === "string") {
+          setConstraint(draft.constraint)
+          if (draft.constraint && conditions.current) conditions.current.open = true
+        }
+      } catch { /* The form also works without session storage. */ }
+    }, 0)
     return () => window.clearTimeout(timer)
   }, [])
 
@@ -57,6 +72,7 @@ export default function StartPage() {
       setError("浏览器暂时无法保存案卷，请检查是否允许站点存储。")
       return
     }
+    try { sessionStorage.removeItem("jury_home_oauth_draft") } catch { /* Optional draft. */ }
     startTransition(() => {
       router.push(juryCaseHref("/jury", caseId), { transitionTypes: ["nav-forward"] })
     })
@@ -104,6 +120,12 @@ export default function StartPage() {
         <nav className="entry-nav" aria-label="其他入口">
           <Link href="/case">其他玩法 <span aria-hidden="true">↗</span></Link>
           <Onboarding onStartSample={startDemo} />
+          <ZhihuAccount saveDraft={() => {
+            try {
+              sessionStorage.setItem("jury_home_oauth_draft", JSON.stringify({ question, constraint }))
+              return true
+            } catch { return !question && !constraint }
+          }} />
         </nav>
       </header>
 
@@ -118,7 +140,7 @@ export default function StartPage() {
               aria-invalid={Boolean(error)} aria-describedby={error ? "entry-error" : undefined}
               placeholder="例如：我想找一份好工作，要先考研还是先实习？"
               onChange={(event) => { setQuestion(event.target.value); setError("") }} />
-            <details>
+            <details ref={conditions}>
               <summary>补充我的条件（选填）</summary>
               <label className="sr-only" htmlFor="entry-constraint">时间、预算或底线</label>
               <input id="entry-constraint" value={constraint} maxLength={200} onChange={(event) => setConstraint(event.target.value)} placeholder="例如：每周只有周末可用，最多投入 5 万元" />
