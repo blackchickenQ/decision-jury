@@ -42,6 +42,7 @@ export async function GET(request: NextRequest) {
   try {
     const authorization = await exchangeZhihuAuthorizationCode(code)
     session.token = authorization.token
+    session.profile = undefined
     session.expiresAt = authorization.expiresAt
     session.stateVerified = stateCheck.verified
     session.error = null

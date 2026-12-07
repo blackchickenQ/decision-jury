@@ -240,6 +240,7 @@ function HearingCase({ caseToken }: { caseToken: string }) {
   const [loading, setLoading] = useState(true)
   const [isTyping, setIsTyping] = useState(false)
   const [isGenerating, setIsGenerating] = useState(false)
+  const [verdictFailed, setVerdictFailed] = useState(false)
   const [warning, setWarning] = useState("")
   const [error, setError] = useState("")
   const [searchHint, setSearchHint] = useState("")
@@ -364,6 +365,7 @@ function HearingCase({ caseToken }: { caseToken: string }) {
     setWarning("")
     setIsTyping(false)
     setIsGenerating(false)
+    setVerdictFailed(false)
     setSearchHint("")
     setRetryQuestion(null)
     setRetryGuide(null)
@@ -523,8 +525,10 @@ function HearingCase({ caseToken }: { caseToken: string }) {
     const updateDockHeight = () => root.style.setProperty("--hearing-dock-height", `${workbench.offsetHeight}px`)
     const viewport = window.visualViewport
     const updateViewportInset = () => {
-      const inset = viewport && viewport.scale === 1 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0
+      const visibleHeight = viewport?.scale === 1 ? viewport.height : window.innerHeight
+      const inset = viewport && viewport.scale === 1 ? Math.max(0, window.innerHeight - visibleHeight - viewport.offsetTop) : 0
       root.style.setProperty("--hearing-viewport-inset", `${inset}px`)
+      root.toggleAttribute("data-short-viewport", visibleHeight <= 500)
     }
     const observer = new ResizeObserver(updateDockHeight)
     arrangeDirectory()
@@ -532,32 +536,40 @@ function HearingCase({ caseToken }: { caseToken: string }) {
     updateViewportInset()
     observer.observe(workbench)
     desktop.addEventListener("change", arrangeDirectory)
+    window.addEventListener("resize", updateViewportInset)
     viewport?.addEventListener("resize", updateViewportInset)
     viewport?.addEventListener("scroll", updateViewportInset)
     return () => {
       observer.disconnect()
       desktop.removeEventListener("change", arrangeDirectory)
+      window.removeEventListener("resize", updateViewportInset)
       viewport?.removeEventListener("resize", updateViewportInset)
       viewport?.removeEventListener("scroll", updateViewportInset)
       root.style.removeProperty("--hearing-dock-height")
       root.style.removeProperty("--hearing-viewport-inset")
+      root.removeAttribute("data-short-viewport")
     }
   }, [hasHearing])
 
   useEffect(() => {
     if (!storageReady.current || loading || loadedCaseToken !== caseToken || !caseFile.decision || !witnesses.length) return
-    const storage = juryCaseStorage(caseToken)
-    storage.setItem("jury_witnesses", JSON.stringify(witnesses))
-    const pendingId = pendingRound.current?.id
-    storage.setItem("jury_messages", JSON.stringify(messages.filter((message) => !message.thinking && (!pendingId || message.pendingRound !== pendingId))))
-    storage.setItem("jury_insights", JSON.stringify(insights))
-    storage.setItem("jury_focus", JSON.stringify(focus))
-    storage.setItem("jury_latest_round", JSON.stringify(latestRound))
-    storage.setItem("jury_excluded_urls", JSON.stringify(excludedWitnessUrls))
-    storage.setItem("jury_excluded_authors", JSON.stringify(excludedWitnessAuthors))
-    storage.setItem("jury_active_witness_start", String(activeWitnessStart))
-    storage.setItem("jury_asked", String(asked))
-    storage.setItem("jury_warning", warning)
+    try {
+      const storage = juryCaseStorage(caseToken)
+      storage.setItem("jury_witnesses", JSON.stringify(witnesses))
+      const pendingId = pendingRound.current?.id
+      storage.setItem("jury_messages", JSON.stringify(messages.filter((message) => !message.thinking && (!pendingId || message.pendingRound !== pendingId))))
+      storage.setItem("jury_insights", JSON.stringify(insights))
+      storage.setItem("jury_focus", JSON.stringify(focus))
+      storage.setItem("jury_latest_round", JSON.stringify(latestRound))
+      storage.setItem("jury_excluded_urls", JSON.stringify(excludedWitnessUrls))
+      storage.setItem("jury_excluded_authors", JSON.stringify(excludedWitnessAuthors))
+      storage.setItem("jury_active_witness_start", String(activeWitnessStart))
+      storage.setItem("jury_asked", String(asked))
+      storage.setItem("jury_warning", warning)
+    } catch {
+      const timer = window.setTimeout(() => setError("此浏览器暂时无法保存庭审进度，刷新前请先复制需要保留的内容。"), 0)
+      return () => window.clearTimeout(timer)
+    }
   }, [activeWitnessStart, asked, caseFile.decision, caseToken, excludedWitnessAuthors, excludedWitnessUrls, focus, insights, latestRound, loadedCaseToken, loading, messages, warning, witnesses])
 
   const replaceWitnesses = async () => {
@@ -1287,6 +1299,7 @@ function HearingCase({ caseToken }: { caseToken: string }) {
     if (!asked || isGenerating || isTyping) return
     setIsGenerating(true)
     setError("")
+    setVerdictFailed(false)
     try {
       const response = await fetch("/api/verdict", {
         method: "POST",
@@ -1299,15 +1312,15 @@ function HearingCase({ caseToken }: { caseToken: string }) {
           insights,
         }),
       })
+      if (!response.ok) throw new Error("Experiment card request failed")
       const data = await response.json()
-      if (!response.ok) throw new Error(data.error || "裁决生成失败")
       if (!storageReady.current) return
       juryCaseStorage(caseToken).setItem("jury_verdict", JSON.stringify(data))
       startTransition(() => {
         router.push(juryCaseHref("/verdict", caseToken))
       })
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : "生成裁决失败，请重试")
+    } catch {
+      setVerdictFailed(true)
       setIsGenerating(false)
     }
   }
@@ -1678,7 +1691,7 @@ function HearingCase({ caseToken }: { caseToken: string }) {
               </div>
             </section>
 
-            <section className="question-workbench hearing-dock" ref={dock} aria-labelledby="hearing-question-title">
+            <section className={`question-workbench hearing-dock${asked > 0 ? " has-experiment" : ""}`} ref={dock} aria-labelledby="hearing-question-title">
               <div className="hearing-dock-heading">
                 <h2 id="hearing-question-title">向证人提问</h2>
                 {isTyping && <span className="hearing-dock-status" aria-hidden="true">{answerStage}</span>}
@@ -1703,9 +1716,6 @@ function HearingCase({ caseToken }: { caseToken: string }) {
                           </>}
                         </div>
                       </details>}
-                  <button className="hearing-experiment-link" type="button" disabled={!asked || isGenerating || isTyping} onClick={() => void handleVerdict()}>
-                    {isGenerating ? "正在整理裁决…" : "生成 7 天实验卡 →"}
-                  </button>
                 </div>
               </div>
               <form className="question-input" onSubmit={(event) => {
@@ -1816,6 +1826,23 @@ function HearingCase({ caseToken }: { caseToken: string }) {
                   maxLength={160} placeholder="例如：我只能投入两个周末" />
                 <button type="submit" disabled={!alternate.trim() || isTyping || isGenerating}>比较判断</button>
               </form>}
+              {asked > 0 && (
+                <div className="hearing-next-step">
+                  <p className="hearing-experiment-hint" id="hearing-experiment-hint">把这次判断变成一周的验证计划。</p>
+                  <button
+                    className="hearing-experiment-button"
+                    type="button"
+                    disabled={isGenerating || isTyping}
+                    aria-busy={isGenerating}
+                    aria-describedby="hearing-experiment-hint"
+                    onClick={() => void handleVerdict()}
+                  >
+                    <span>{isGenerating ? "正在生成实验卡…" : "生成 7 天实验卡"}</span>
+                    <span aria-hidden="true">→</span>
+                  </button>
+                  {verdictFailed && <p className="hearing-experiment-error" role="alert">实验卡暂时无法生成，请重试。</p>}
+                </div>
+              )}
             </section>
           </div>
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 
-type Status = { authorized: boolean; loginAvailable: boolean; configured: boolean; error?: { message: string } }
+type Status = { authorized: boolean; loginAvailable: boolean; configured: boolean; profile?: { name: string; avatarUrl: string } | null; error?: { message: string } }
 
 export default function ZhihuAccount({ saveDraft }: { saveDraft: () => boolean }) {
   const [status, setStatus] = useState<Status | null>(null)
@@ -14,7 +14,7 @@ export default function ZhihuAccount({ saveDraft }: { saveDraft: () => boolean }
     const controller = new AbortController()
     async function refresh() {
       try {
-        const response = await fetch("/api/zhihu/oauth/status", {
+        const response = await fetch("/api/zhihu/oauth/status?profile=1", {
           cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
         })
         if (!response.ok) throw new Error()
@@ -66,6 +66,12 @@ export default function ZhihuAccount({ saveDraft }: { saveDraft: () => boolean }
   }
 
   return <div className="entry-account">
+    {status?.authorized && <span className="entry-account-identity" title={status.profile?.name || "知乎已登录"}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={status.profile?.avatarUrl || "/characters/liukanshan-wave.png"} alt="" referrerPolicy="no-referrer"
+        onError={event => { if (!event.currentTarget.src.endsWith("/characters/liukanshan-wave.png")) event.currentTarget.src = "/characters/liukanshan-wave.png" }} />
+      <strong>{status.profile?.name || "知乎已登录"}</strong>
+    </span>}
     <button type="button" className="entry-account-button" disabled={busy || checking} onClick={accountAction}>
       {checking ? "查询账号…" : busy ? "处理中…" : status?.authorized ? "退出知乎" : "登录知乎"}
     </button>

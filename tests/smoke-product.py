@@ -56,7 +56,8 @@ def main() -> None:
     search = post("/api/search", {"query": CASE["decision"], "caseFile": CASE})
     witnesses = search.get("witnesses") or []
     assert_product_contract(len(witnesses) >= 3, f"证人席不足 3 位，实际 {len(witnesses)}")
-    authors = [witness.get("tag", "") for witness in witnesses]
+    authors = [witness.get("tag", "") for witness in witnesses if not witness.get("isDemo")]
+    assert_product_contract(bool(authors), "本次仅返回演示材料，未验证真实知乎检索")
     assert_product_contract(len(set(authors)) == len(authors), f"证人作者重复：{authors}")
 
     question = "你的经历中，哪个事实最能说明这个决定的关键风险？"
@@ -98,8 +99,8 @@ def main() -> None:
         timeout=40,
     ).get("synthesis") or {}
     assert_product_contract(bool(guide.get("answer")), "证词外问题没有返回合议回答")
-    assert_product_contract(bool(guide.get("followup")), "合议回答没有给出下一步")
-    assert_product_contract("7" in guide["followup"] or "天" in guide["followup"], "合议下一步不是 7 天动作")
+    assert_product_contract(not guide.get("limited"), "合议仅返回降级提示，未验证模型回答")
+    assert_product_contract(bool(guide.get("changeCondition")), "决策类问题缺少会改变判断的条件")
 
     insights = [
         {

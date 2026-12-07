@@ -91,9 +91,12 @@ export function hasReviewFor(verdict: string): boolean {
 }
 
 export function getReviewFor(decision: string, verdict: string, caseCreatedAt?: string, caseId?: string): ReviewRecord | null {
-  return readReviews().find((item) => item.status === "pending" && item.decision === decision && (
+  const matching = readReviews().filter((item) => item.decision === decision && (
     item.caseId ? item.caseId === caseId : item.caseCreatedAt ? item.caseCreatedAt === caseCreatedAt : item.verdict === verdict
-  )) ?? null
+  ))
+  return matching.find((item) => item.status === "pending")
+    ?? matching.findLast((item) => item.status === "done" && item.verdict === verdict && item.report)
+    ?? null
 }
 
 // 返回最早一条已到期、尚未完成的复盘；到期即可在首页提醒。
@@ -106,8 +109,10 @@ export function getDueReview(): ReviewRecord | null {
 }
 
 export function completeReview(id: string, note?: string, report?: ClosingReport) {
-  writeReviews(
-    readReviews().map((item) =>
+  const records = readReviews()
+  if (!records.some((item) => item.id === id)) return false
+  return writeReviews(
+    records.map((item) =>
       item.id === id ? { ...item, status: "done" as const, doneAt: new Date().toISOString(), note, report } : item,
     ),
   )

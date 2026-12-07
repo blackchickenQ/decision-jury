@@ -15,7 +15,7 @@ type VerdictData = {
   deathCause?: string
   dissent?: string
 }
-type ClosingReport = { closing?: string; verdictCheck?: string; nextMove?: string; lesson?: string; branch?: string }
+type ClosingReport = { closing?: string; verdictCheck?: string; nextMove?: string; lesson?: string; branch?: string; note?: string }
 
 function buildSourceSection(witnesses: Witness[]) {
   const real = witnesses.filter((witness) => witness.sourceUrl && !witness.isDemo)
@@ -28,14 +28,14 @@ function buildSourceSection(witnesses: Witness[]) {
   ].join("\n")
 }
 
-function buildFallback(caseFile: CaseFile, verdict: VerdictData, report: ClosingReport | null) {
+function buildFallback(caseFile: CaseFile, verdict: VerdictData, report: ClosingReport | null, materialSummary: string) {
   const lines = [
     `# 我用一个 AI 陪审团审了「${caseFile.decision || "一个悬而未决的决定"}」`,
     "",
     `这个决定我最依赖的理由是：${caseFile.reason || "（当时没有写下来）"}；不能碰的底线是：${caseFile.constraint || "（当时没有写下来）"}。`,
     "",
     "## 法庭怎么审它",
-    "刘看山主持，把几位写过相关真实经历的知乎答主请上证人席：我的每个问题同时交给所有证人，答不上来的直接不作证，只有逐字引用的原文才允许入卷。",
+    materialSummary,
     "",
     "## 裁决书说了什么",
     verdict.verdict ? `- 裁决：${verdict.verdict}` : "",
@@ -79,9 +79,17 @@ export async function POST(req: Request) {
   }
   if (!caseFile.decision) return Response.json({ error: "缺少本案决定，无法生成文章" }, { status: 400 })
 
+  const realCount = witnesses.filter((witness) => witness.sourceUrl && !witness.isDemo).length
+  const demoCount = witnesses.filter((witness) => witness.isDemo).length
+  const materialSummary = [
+    realCount ? `本案收录了 ${realCount} 份可回到知乎原文核对的材料。` : "本案缺少可核对的知乎原文。",
+    demoCount ? `其中另有 ${demoCount} 个演示席位，仅用于展示庭审流程。` : "",
+  ].join("")
+  const note = typeof report?.note === "string" ? report.note.trim() : ""
+  const appendix = (note ? `\n\n## 我在复盘时留下的记录\n\n${note}\n` : "") + buildSourceSection(witnesses)
   const apiKey = process.env.ZHIPU_API_KEY
   if (!apiKey) {
-    return Response.json({ markdown: buildFallback(caseFile, verdict, report) + buildSourceSection(witnesses) })
+    return Response.json({ markdown: buildFallback(caseFile, verdict, report, materialSummary) + appendix })
   }
 
   const system = [
@@ -95,6 +103,7 @@ export async function POST(req: Request) {
     "输出 JSON：{\"markdown\":\"完整文章内容\"}",
   ].join("\n")
   const user = [
+    `【材料性质】${materialSummary} 请在描述庭审时保留这些区别。演示席位的笔记不作为真实经历引用。`,
     `【我在纠结什么】决定：${caseFile.decision}；理由：${caseFile.reason || "未提供"}；底线：${caseFile.constraint || "未提供"}；模式：${caseFile.mode || "single"}`,
     `【裁决书】${JSON.stringify(verdict)}`,
     `【入卷笔记】${insights.slice(-10).map((insight) => `${insight.witness || "证人"}：${insight.text || ""}`).join("；") || "无"}`,
@@ -108,7 +117,7 @@ export async function POST(req: Request) {
   const raw = result ? String(result.data?.choices?.[0]?.message?.content || "") : ""
   const parsed = raw ? extractJsonObject(raw) : null
   const markdown = String(parsed?.markdown || "").trim()
-  const final = markdown.length > 200 ? markdown : buildFallback(caseFile, verdict, report)
+  const final = markdown.length > 200 ? markdown : buildFallback(caseFile, verdict, report, materialSummary)
   // 来源链接永远确定性拼装，模型无法生成
-  return Response.json({ markdown: final + buildSourceSection(witnesses) })
+  return Response.json({ markdown: final + appendix })
 }

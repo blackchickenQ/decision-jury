@@ -269,13 +269,18 @@ function JuryCase({ caseToken }: { caseToken: string }) {
 
   useEffect(() => {
     if (!storageReady.current || loading || loadedCaseToken !== caseToken || !caseFile.decision || !witnesses.length) return
-    const storage = juryCaseStorage(caseToken)
-    storage.setItem("jury_witnesses", JSON.stringify(witnesses))
-    storage.setItem("jury_messages", JSON.stringify(messages.filter((message) => !message.thinking)))
-    storage.setItem("jury_insights", JSON.stringify(insights))
-    storage.setItem("jury_latest_round", JSON.stringify(latestRound))
-    storage.setItem("jury_asked", String(asked))
-    storage.setItem("jury_warning", warning)
+    try {
+      const storage = juryCaseStorage(caseToken)
+      storage.setItem("jury_witnesses", JSON.stringify(witnesses))
+      storage.setItem("jury_messages", JSON.stringify(messages.filter((message) => !message.thinking)))
+      storage.setItem("jury_insights", JSON.stringify(insights))
+      storage.setItem("jury_latest_round", JSON.stringify(latestRound))
+      storage.setItem("jury_asked", String(asked))
+      storage.setItem("jury_warning", warning)
+    } catch {
+      const timer = window.setTimeout(() => setError("此浏览器暂时无法保存庭审进度，刷新前请先复制需要保留的内容。"), 0)
+      return () => window.clearTimeout(timer)
+    }
   }, [asked, caseFile.decision, caseToken, insights, latestRound, loadedCaseToken, loading, messages, warning, witnesses])
 
   const sendQuestion = async (question: string, method: Strategy = strategy) => {

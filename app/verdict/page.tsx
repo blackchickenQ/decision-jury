@@ -137,7 +137,8 @@ function VerdictCase({ caseToken }: { caseToken: string }) {
   const verificationQuestion = verdict?.coreUnknown || caseFile.focusQuestion
   const hasExecutionDetails = Boolean(verdict?.experimentSteps?.length || checked.length)
   const firstStep = verdict?.experimentSteps?.[0]
-  const reviewDate = review ? formatDate(review.reviewAt) : ""
+  const reviewDone = review?.status === "done"
+  const reviewDate = review ? formatDate(reviewDone ? review.doneAt : review.reviewAt) : ""
   const renderScore = (score: number | null, basis: string, citation: ComparisonCitation = {}) => (
     <div className="comparison-cell">
       {score === null
@@ -208,7 +209,7 @@ function VerdictCase({ caseToken }: { caseToken: string }) {
       </header>
 
       <article className="verdict-document">
-        <div className="verdict-topline"><span>行动裁决书</span><span>{reviewDate ? `已约定复盘 · ${reviewDate}` : "复盘尚未约定"}</span></div>
+        <div className="verdict-topline"><span>行动裁决书</span><span>{reviewDone ? `已复盘 · ${reviewDate}` : reviewDate ? `已约定复盘 · ${reviewDate}` : "复盘尚未约定"}</span></div>
         <section className="verdict-hero">
           <div className="verdict-heading">
             {caseFile.decision && <p className="verdict-original-question"><strong>本案</strong> {caseFile.decision}</p>}
@@ -270,7 +271,7 @@ function VerdictCase({ caseToken }: { caseToken: string }) {
                     ))}
                   </div>
                   {checklistError && <p className="review-note" role="status">{checklistError}</p>}
-                  {reviewDate && <p className="review-note">已约定在 {reviewDate} 复盘，届时带上这次的实际记录。</p>}
+                  {reviewDate && !reviewDone && <p className="review-note">已约定在 {reviewDate} 复盘，届时带上这次的实际记录。</p>}
                 </section>
               )}
             </div>
@@ -380,13 +381,13 @@ function VerdictCase({ caseToken }: { caseToken: string }) {
 
       <div className="verdict-review-cta no-print">
         <div>
-          <strong>{review ? `已约定于 ${reviewDate || "14 天后"} 复盘` : "14 天后看看实际结果"}</strong>
-          <p>到期后，同一浏览器的首页会提醒你对照这次裁决。</p>
+          <strong>{reviewDone ? "本案已完成复盘" : review ? `已约定于 ${reviewDate || "14 天后"} 复盘` : "14 天后看看实际结果"}</strong>
+          <p>{reviewDone ? "可以回看实验结果和当时留下的记录。" : "到期后，同一浏览器的首页会提醒你对照这次裁决。"}</p>
           {reviewError && <p role="alert">{reviewError}</p>}
         </div>
-        <button className={`join-review-btn ${review ? "joined" : ""}`} type="button" onClick={joinReview} disabled={!verdict || Boolean(review)}>
+        {reviewDone && review ? <Link className="join-review-btn" href={`/closing?id=${encodeURIComponent(review.id)}`}>查看结案报告 →</Link> : <button className={`join-review-btn ${review ? "joined" : ""}`} type="button" onClick={joinReview} disabled={!verdict || Boolean(review)}>
           {review ? "✓ 已加入复盘" : "加入 14 天后复盘"}
-        </button>
+        </button>}
       </div>
 
       {verdict && <details className="verdict-export-options no-print">

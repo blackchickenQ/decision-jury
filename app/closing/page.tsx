@@ -4,7 +4,7 @@ import BrandIcon from "../brand-icon"
 
 import Link from "next/link"
 import { Suspense, useEffect, useState } from "react"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useSearchParams } from "next/navigation"
 import LiuKanshan from "../liu-kanshan"
 import ExportArticle from "../export-article"
 import { getReviewById, getDueReview, completeReview, formatDate, type ReviewRecord, type ClosingReport } from "../review"
@@ -26,8 +26,11 @@ export default function ClosingPage() {
 }
 
 function ClosingPageContent() {
-  const router = useRouter()
-  const searchParams = useSearchParams()
+  const id = useSearchParams().get("id")
+  return <ClosingRecord key={id ?? "due"} id={id} />
+}
+
+function ClosingRecord({ id }: { id: string | null }) {
   const [record, setRecord] = useState<ReviewRecord | null>(null)
   const [ready, setReady] = useState(false)
   const [branch, setBranch] = useState<Branch | null>(null)
@@ -39,8 +42,7 @@ function ClosingPageContent() {
 
   useEffect(() => {
     const initialize = window.setTimeout(() => {
-      const id = searchParams.get("id")
-      const found = (id && getReviewById(id)) || getDueReview()
+      const found = id === null ? getDueReview() : getReviewById(id)
       if (found) {
         setRecord(found)
         if (found.status === "done" && found.report) {
@@ -51,7 +53,7 @@ function ClosingPageContent() {
       setReady(true)
     }, 0)
     return () => window.clearTimeout(initialize)
-  }, [searchParams, router])
+  }, [id])
 
   const submit = async () => {
     if (!record || !branch || busy) return
@@ -86,7 +88,9 @@ function ClosingPageContent() {
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "结案报告生成失败")
       const closing = data as ClosingReport
-      completeReview(record.id, note.trim() || undefined, closing)
+      if (!completeReview(record.id, note.trim() || undefined, closing)) {
+        setError("报告已生成，但未能保存到此浏览器。离开前请复制或导出报告。")
+      }
       setReport(closing)
       setSavedNote(note.trim())
     } catch (reason) {
@@ -154,6 +158,7 @@ function ClosingPageContent() {
           {report ? (
             <>
               <section className={`closing-result ${report.branch}`}>
+                {error && <p role="alert">{error}</p>}
                 <span>结案结论</span>
                 <h2>{report.closing}</h2>
                 <p>{report.verdictCheck}</p>
@@ -169,7 +174,7 @@ function ClosingPageContent() {
                   verdict={{ verdict: record.verdict, action: snapshot?.action, successMetric: snapshot?.successMetric, stopCondition: snapshot?.stopCondition, coreUnknown: snapshot?.coreUnknown }}
                   witnesses={witnesses()}
                   insights={insights()}
-                  report={report as unknown as Record<string, unknown>}
+                  report={{ ...report, note: savedNote }}
                   label="把这场庭审写回知乎 →"
                 />
                 <Link className="closing-new" href="/case" transitionTypes={["nav-forward"]}>审理下一个决定 →</Link>

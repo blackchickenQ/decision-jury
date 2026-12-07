@@ -35,15 +35,30 @@
 
 .entry-header { min-height: 76px; border-bottom: 1px solid var(--edition-line); }
 .entry-header .brand { gap: 10px; font-size: 20px; }
-.entry-account { position: relative; }
+.entry-header .entry-nav { margin-left: auto; }
+.entry-account { position: relative; display: flex; align-items: center; gap: 6px; }
+.entry-account-identity { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+.entry-account-identity img { width: 28px; height: 28px; object-fit: cover; border-radius: 50%; }
+.entry-account-identity strong { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 550px) {
+  .entry-account, .entry-account-identity { min-width: 0; }
+  .entry-account-identity img, .entry-account-button { flex: none; }
+  .entry-account-identity strong { max-width: 5em; }
+  .decision-entry .entry-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "brand account" "nav nav";
+    padding-block: 7px;
+    gap: 5px 8px;
+  }
+  .entry-header .brand { grid-area: brand; }
+  .entry-header .entry-account { grid-area: account; justify-self: end; max-width: 100%; }
+  .entry-header .entry-nav { grid-area: nav; margin-left: 0; }
+}
 .entry-account-button { min-height: 42px; padding: 0 12px; border-radius: 8px; border: 1px solid #98acba; background: transparent; color: #164d84; font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
 .entry-account-button:hover { background: #e6edf1; }
 .entry-account-notice { position: absolute; right: 0; top: calc(100% + 8px); width: min(290px, 80vw); padding: 12px; display: flex; align-items: start; gap: 8px; background: #fffefa; color: #26394b; border: 1px solid #c7c6bc; border-radius: 8px; box-shadow: 0 6px 20px #192c3a18; font-size: 13px; line-height: 1.55; }
 .entry-account-notice button { flex: none; border: 0; background: transparent; cursor: pointer; font-size: 18px; }
-@media (max-width: 550px) {
-  .decision-entry .entry-header { flex-wrap: wrap; justify-content: space-between; padding-block: 8px; gap: 6px; }
-  .decision-entry .entry-nav { margin-left: auto; }
-}
 .brand-icon {
   display: block;
   flex: none;
@@ -420,9 +435,60 @@ main > .site-header { background: var(--navy); }
 .decision-hearing .question-input-actions { width: auto; }
 .decision-hearing .question-input-actions .witness-answer-button { min-width: 60px; min-height: 40px; padding-inline: 7px; border-radius: 6px; background: var(--edition-blue); font-size: 13px; white-space: nowrap; }
 .decision-hearing .question-input-actions .witness-answer-button:disabled { background: #dce3e8; color: #41525d; }
-.hearing-dock :is(summary, .hearing-dock-link, .hearing-experiment-link, .workbench-cancel) { width: fit-content; min-height: 28px; margin: 0; padding: 4px 0; color: var(--edition-blue); font-size: 12px; font-weight: 650; white-space: nowrap; cursor: pointer; }
+.hearing-dock :is(summary, .hearing-dock-link, .workbench-cancel) { width: fit-content; min-height: 28px; margin: 0; padding: 4px 0; color: var(--edition-blue); font-size: 12px; font-weight: 650; white-space: nowrap; cursor: pointer; }
 .hearing-dock :is(button, summary):hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
-.hearing-dock :is(.hearing-experiment-link, .hearing-dock-link):disabled { color: #697379; cursor: default; }
+.hearing-dock .hearing-dock-link:disabled { color: #697379; cursor: default; }
+.hearing-next-step {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  margin-top: 3px;
+  padding-top: 6px;
+  border-top: 1px solid var(--edition-line);
+  animation: court-answer-enter .28s ease-out both;
+}
+.hearing-experiment-hint { display: none; color: var(--edition-muted); font-size: 12px; }
+.hearing-experiment-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 13px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--edition-blue);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: start;
+  transition: background-color .16s ease;
+}
+.hearing-dock .hearing-experiment-button:hover:not(:disabled) { background: #103c68; text-decoration: none; }
+.hearing-experiment-button:focus-visible { outline: 2px solid var(--edition-blue); outline-offset: 2px; }
+.hearing-experiment-button:disabled { background: #dce3e8; color: #41525d; cursor: default; }
+.hearing-experiment-error { color: #8b372e; font-size: 12px; overflow-wrap: anywhere; }
+@media (min-width: 760px) {
+  .decision-hearing .hearing-dock.has-experiment {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(208px, 24%);
+    column-gap: 12px;
+  }
+  .hearing-dock.has-experiment > :is(.hearing-dock-heading, .question-input, .hearing-dock-footer) { grid-column: 1; }
+  .hearing-next-step {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    margin: 0;
+    padding: 0 0 0 12px;
+    border-top: 0;
+    border-left: 1px solid var(--edition-line);
+  }
+  .hearing-experiment-hint { display: block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hearing-next-step { animation: none; }
+  .hearing-experiment-button { transition: none; }
+}
 .hearing-dock .court-tools { display: flex; align-items: center; gap: 4px; margin: 0; }
 .hearing-tools-label { margin-right: 3px; color: var(--edition-muted); font-size: 12px; }
 .hearing-dock .court-tools button { min-height: 28px; padding: 2px 6px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
@@ -526,6 +592,25 @@ main > .site-header { background: var(--navy); }
 }
 
 @media (max-width: 700px) {
+  .decision-hearing[data-short-viewport] .hearing-dock.has-experiment {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 6px;
+  }
+  .decision-hearing[data-short-viewport] .has-experiment > .hearing-dock-heading {
+    grid-area: 1 / 1;
+    flex-wrap: wrap;
+    gap: 0 4px;
+  }
+  .decision-hearing[data-short-viewport] .has-experiment > .hearing-next-step {
+    grid-area: 1 / 2;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .decision-hearing[data-short-viewport] .hearing-experiment-button { min-height: 40px; gap: 4px; padding: 5px 6px; font-size: 13px; }
+  .decision-hearing[data-short-viewport] .has-experiment > :is(.question-input, .hearing-dock-footer) { grid-column: 1 / -1; }
   .decision-hearing .hearing-status { display: none; }
   .decision-hearing .jury-header { padding-inline: 12px; }
   .decision-hearing .chat-stream { padding: 10px; }
@@ -546,6 +631,16 @@ main > .site-header { background: var(--navy); }
   .hearing-dock .court-tools { flex-wrap: nowrap; gap: 3px; }
   .hearing-dock .court-tools button { padding-inline: 4px; font-size: 11px; }
   .hearing-dock .hearing-evidence-tools > summary { font-size: 11px; }
+}
+
+@media (pointer: coarse) {
+  main :is(.case-intake, .objection-note, .hearing-dock, .closing-form, .export-modal) :is(textarea, input:not([type])) {
+    font-size: max(16px, 1rem);
+  }
+  .export-modal .export-textarea {
+    min-height: min(140px, 28dvh);
+    height: clamp(110px, 35dvh, 420px);
+  }
 }
 
 @media print {

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 
 type ExportProps = {
   caseFile: Record<string, unknown>
@@ -13,15 +13,17 @@ type ExportProps = {
 
 // 裁决回流知乎：把案卷合成知乎体长文，弹层内可编辑、可复制。
 export default function ExportArticle({ caseFile, verdict, witnesses, insights, report, label = "导出知乎体长文" }: ExportProps) {
-  const [open, setOpen] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [markdown, setMarkdown] = useState("")
   const [status, setStatus] = useState("")
 
   const generate = async () => {
-    setOpen(true)
-    setStatus("")
+    if (!dialog.current?.open) dialog.current?.showModal()
     if (markdown || busy) return
+    setStatus("")
+    setFailed(false)
     setBusy(true)
     try {
       const response = await fetch("/api/export", {
@@ -31,8 +33,10 @@ export default function ExportArticle({ caseFile, verdict, witnesses, insights, 
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "生成失败")
-      setMarkdown(String(data.markdown || ""))
+      if (typeof data.markdown !== "string" || !data.markdown.trim()) throw new Error("这次没有生成正文，请重试。")
+      setMarkdown(data.markdown)
     } catch (reason) {
+      setFailed(true)
       setStatus(reason instanceof Error ? reason.message : "生成失败，请稍后再试")
     } finally {
       setBusy(false)
@@ -50,15 +54,16 @@ export default function ExportArticle({ caseFile, verdict, witnesses, insights, 
 
   return (
     <>
-      <button className="export-trigger" type="button" onClick={() => void generate()} disabled={busy}>{label}</button>
-      {open && (
-        <div className="export-overlay no-print" role="dialog" aria-modal="true" aria-label="导出知乎体长文" onClick={() => !busy && setOpen(false)}>
-          <div className="export-modal" onClick={(event) => event.stopPropagation()}>
+      <button className="export-trigger" type="button" onClick={() => void generate()}>{label}</button>
+        <dialog ref={dialog} className="export-dialog no-print" aria-label="导出知乎体长文" onClick={(event) => {
+          if (event.target === event.currentTarget) dialog.current?.close()
+        }}>
+          <div className="export-modal">
             <div className="export-modal-head">
               <div><span className="export-kicker">BACK TO ZHIHU / 裁决回流</span><h2>把这场庭审写回知乎</h2></div>
-              <button type="button" className="export-close" onClick={() => setOpen(false)} aria-label="关闭" disabled={busy}>×</button>
+              <button type="button" className="export-close" onClick={() => dialog.current?.close()} aria-label="关闭">×</button>
             </div>
-            <p className="export-sub">这是一篇可以直接发布到知乎的文章：<b>点「复制全文」→ 打开知乎「写文章」→ 粘贴发布</b>即可。正文可先在下方自由修改；文末「证词来源」由系统从案卷真实链接自动生成，不经过模型。发布后，你的复盘就会成为下一个人庭审的证词。</p>
+            <p className="export-sub">可以先编辑正文，再复制到知乎「写文章」发布。有可核对的知乎回答时，文末会附上案卷中的来源链接。</p>
             {busy ? (
               <div className="export-loading"><div className="loading-line"><span /></div><p>书记员正在整理案卷……</p></div>
             ) : (
@@ -66,14 +71,14 @@ export default function ExportArticle({ caseFile, verdict, witnesses, insights, 
                 <textarea className="export-textarea" value={markdown} onChange={(event) => setMarkdown(event.target.value)} rows={16} aria-label="文章内容，可编辑" />
                 <div className="export-actions">
                   <button type="button" onClick={() => void copy()} disabled={!markdown}>复制全文</button>
-                  <button type="button" onClick={() => setOpen(false)}>关闭</button>
+                  {failed && !markdown && <button type="button" onClick={() => void generate()}>重新生成</button>}
+                  <button type="button" onClick={() => dialog.current?.close()}>关闭</button>
                 </div>
               </>
             )}
-            {status && <p className="export-status">{status}</p>}
+            {status && <p className="export-status" role="status">{status}</p>}
           </div>
-        </div>
-      )}
+        </dialog>
     </>
   )
 }

@@ -16,6 +16,7 @@ export type ZhihuOAuthError = {
 }
 
 export type ZhihuOAuthSession = {
+  profile?: { name: string; avatarUrl: string }
   id: string
   token: string | null
   expiresAt: number | null

@@ -120,13 +120,13 @@ export default function StartPage() {
         <nav className="entry-nav" aria-label="其他入口">
           <Link href="/case">其他玩法 <span aria-hidden="true">↗</span></Link>
           <Onboarding onStartSample={startDemo} />
-          <ZhihuAccount saveDraft={() => {
-            try {
-              sessionStorage.setItem("jury_home_oauth_draft", JSON.stringify({ question, constraint }))
-              return true
-            } catch { return !question && !constraint }
-          }} />
         </nav>
+        <ZhihuAccount saveDraft={() => {
+          try {
+            sessionStorage.setItem("jury_home_oauth_draft", JSON.stringify({ question, constraint }))
+            return true
+          } catch { return !question && !constraint }
+        }} />
       </header>
 
       <section className="entry-stage">
